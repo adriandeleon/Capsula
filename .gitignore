@@ -1,3 +1,4 @@
 /capsula
 /dist/
 *.capsula.bak
+/spike/java/target/
