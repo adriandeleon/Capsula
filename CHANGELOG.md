@@ -14,6 +14,9 @@ All notable changes to Capsula are recorded here. The format follows
   `HostName example.com  User me`, a line ssh rejects, which made ssh refuse
   every host in the file. When the last line was a comment, the new keyword
   became part of the comment and the edit was silently lost.
+- Editing a host whose block contains an `Include` line no longer writes a
+  second copy of that `Include` at the end of the block. Each further edit
+  added another copy, and ssh processes every one.
 
 ## [0.1.0] - 2026-08-13
 

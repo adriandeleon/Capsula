@@ -203,9 +203,18 @@ func (b *Block) render(patterns []string, params []Param) string {
 		if offset+i < len(raw) {
 			line = raw[offset+i]
 		}
+		if _, isInclude := n.(*ssh_config.Include); isInclude {
+			// Never rewritten, but it must consume the "Include" param that
+			// Params reported and MergeParams passed through. Left unused, that
+			// param is appended below as a second copy of the directive, and
+			// every further edit adds another.
+			take("Include")
+			emit(line)
+			continue
+		}
 		kv, isKV := n.(*ssh_config.KV)
 		if !isKV {
-			// Blank line, comment, or Include: never rewritten.
+			// Blank line or comment: never rewritten.
 			emit(line)
 			continue
 		}

@@ -632,3 +632,47 @@ func TestAddDeleteCycleDoesNotAccumulateBlankLines(t *testing.T) {
 		t.Errorf("add/delete cycle changed the file\n--- before ---\n%q\n--- after ---\n%q", before, got)
 	}
 }
+
+// TestEditKeepsIncludeInsideABlock is a regression test for an Include line
+// that was duplicated by every edit. Params reports an Include inside a block
+// as a param, and MergeParams passes it through untouched, so it came back to
+// render twice: once as the verbatim line, and again as an "unused" param
+// appended at the end of the block. Each edit added another copy, and ssh
+// processes each one.
+func TestEditKeepsIncludeInsideABlock(t *testing.T) {
+	in := "Host inc\n" +
+		"\tHostName inc.example.com\n" +
+		"\tInclude extra/*.conf\n" +
+		"\tUser me\n" +
+		"\n" +
+		"Host after\n" +
+		"  HostName after.example.com\n"
+	want := "Host inc\n" +
+		"\tHostName new.example.com\n" +
+		"\tInclude extra/*.conf\n" +
+		"\tUser me\n" +
+		"\n" +
+		"Host after\n" +
+		"  HostName after.example.com\n"
+
+	path := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Twice: a duplicate that only appears on the second edit is still a
+	// duplicate.
+	for i := range 2 {
+		b := findHost(t, set, "inc")
+		params := MergeParams(b.Params(), map[string]string{"HostName": "new.example.com"}, []string{"HostName", "User"})
+		if err := b.Update(b.Patterns, params); err != nil {
+			t.Fatalf("edit %d: %v", i+1, err)
+		}
+		if got := string(set.Files[0].Bytes()); got != want {
+			t.Fatalf("edit %d:\n got %q\nwant %q", i+1, got, want)
+		}
+	}
+}
