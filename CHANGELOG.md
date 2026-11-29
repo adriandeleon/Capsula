@@ -6,6 +6,15 @@ All notable changes to Capsula are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Editing the last host in a file that does not end with a newline no longer
+  joins the new keyword onto the file's last line. Before, adding a keyword
+  (for example, filling in an empty form field) could write
+  `HostName example.com  User me`, a line ssh rejects, which made ssh refuse
+  every host in the file. When the last line was a comment, the new keyword
+  became part of the comment and the edit was silently lost.
+
 ## [0.1.0] - 2026-08-13
 
 First release.

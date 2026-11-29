@@ -499,6 +499,52 @@ func TestAddHostAfterFileWithNoTrailingNewline(t *testing.T) {
 	}
 }
 
+// TestUpdateLastBlockOfFileWithNoTrailingNewline is the Update counterpart of
+// TestAddHostAfterFileWithNoTrailingNewline. Adding a keyword to the last block
+// welded it onto the unterminated last line: "HostName end.example.com  User
+// me" is a line ssh rejects, taking every host in the file down with it. When
+// the last line was a comment, the new keyword became part of the comment and
+// the edit was silently lost.
+func TestUpdateLastBlockOfFileWithNoTrailingNewline(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{
+			"keyword last",
+			"Host no-newline\n  HostName end.example.com",
+			"Host no-newline\n  HostName end.example.com\n  User me\n",
+		},
+		{
+			"comment last",
+			"Host no-newline\n  HostName end.example.com\n  # trailing note",
+			"Host no-newline\n  HostName end.example.com\n  # trailing note\n  User me\n",
+		},
+		{
+			"header only",
+			"Host no-newline",
+			"Host no-newline\n  User me\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config")
+			if err := os.WriteFile(path, []byte(tc.in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			set, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := findHost(t, set, "no-newline")
+			params := append(b.Params(), Param{Key: "User", Value: "me"})
+			if err := b.Update(b.Patterns, params); err != nil {
+				t.Fatalf("update: %v", err)
+			}
+			if got := string(set.Files[0].Bytes()); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestRepeatedEditsOfTheSameBlock is a regression test for a splice that was
 // correct exactly once. When edits were held in a side map while f.lines kept
 // the original text, the second edit indexed the new node list against the old
