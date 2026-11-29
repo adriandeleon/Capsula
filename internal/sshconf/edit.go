@@ -165,12 +165,24 @@ func (b *Block) render(patterns []string, params []Param) string {
 
 	offset := 0
 	var sb strings.Builder
+	// emit appends a line, first terminating the previous one if it has none.
+	// Only the last line of a file can lack a terminator, and it is not last
+	// any more once something follows it. Without this, a keyword added to the
+	// last block of a file with no trailing newline is welded onto that line:
+	// "HostName x  User me" makes ssh reject the whole file, and after a
+	// comment line the new keyword silently becomes part of the comment.
+	emit := func(s string) {
+		if sb.Len() > 0 && !strings.HasSuffix(sb.String(), "\n") {
+			sb.WriteString(eol)
+		}
+		sb.WriteString(s)
+	}
 	if b.Kind != KindGlobal {
 		offset = 1
 		if samePatterns(b.Patterns, patterns) && len(raw) > 0 {
-			sb.WriteString(raw[0]) // header untouched, keep its exact text
+			emit(raw[0]) // header untouched, keep its exact text
 		} else {
-			sb.WriteString("Host " + strings.Join(patterns, " ") + eol)
+			emit("Host " + strings.Join(patterns, " ") + eol)
 		}
 	}
 
@@ -194,7 +206,7 @@ func (b *Block) render(patterns []string, params []Param) string {
 		kv, isKV := n.(*ssh_config.KV)
 		if !isKV {
 			// Blank line, comment, or Include: never rewritten.
-			sb.WriteString(line)
+			emit(line)
 			continue
 		}
 		if indent == "" {
@@ -205,14 +217,14 @@ func (b *Block) render(patterns []string, params []Param) string {
 			continue // keyword removed
 		}
 		if p.Value == renderedValue(kv) && p.Comment == kv.Comment && p.Key == kv.Key {
-			sb.WriteString(line) // unchanged: keep the original spacing verbatim
+			emit(line) // unchanged: keep the original spacing verbatim
 			continue
 		}
 		end := lineEnd(line)
 		if end == "" {
 			end = eol
 		}
-		sb.WriteString(paramLine(indentOf(line), p, end))
+		emit(paramLine(indentOf(line), p, end))
 	}
 
 	if indent == "" {
@@ -222,7 +234,7 @@ func (b *Block) render(patterns []string, params []Param) string {
 		if used[i] {
 			continue
 		}
-		sb.WriteString(paramLine(indent, p, eol))
+		emit(paramLine(indent, p, eol))
 	}
 
 	out := sb.String()
