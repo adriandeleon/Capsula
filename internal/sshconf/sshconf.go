@@ -375,11 +375,10 @@ func (b *Block) Title() string {
 func (b *Block) Params() []Param {
 	var out []Param
 	for _, n := range b.host.Nodes {
-		switch v := n.(type) {
-		case *ssh_config.KV:
-			out = append(out, Param{Key: v.Key, Value: renderedValue(v), Comment: v.Comment})
-		case *includeNode:
-			out = append(out, Param{Key: "Include", Value: v.Value, Comment: v.Comment})
+		if k, v, c, ok := keyword(n); ok {
+			out = append(out, Param{Key: k, Value: v, Comment: c})
+		} else if inc, ok := n.(*includeNode); ok {
+			out = append(out, Param{Key: "Include", Value: inc.Value, Comment: inc.Comment})
 		}
 	}
 	return out

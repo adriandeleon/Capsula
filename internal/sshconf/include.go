@@ -41,76 +41,27 @@ func (n *includeNode) Pos() ssh_config.Position { return n.pos }
 func (n *includeNode) String() string { return strings.TrimRight(n.raw, "\r\n") }
 
 // parseIncludeLine reports whether line is an Include directive and, if so,
-// lexes it the way OpenSSH does: the keyword ends at whitespace or "=",
-// arguments are whitespace-separated with single or double quotes grouping,
-// and "#" starts a comment only at the start of an argument outside quotes.
+// lexes it as OpenSSH does (see lexDirective).
 func parseIncludeLine(line string) (*includeNode, bool) {
-	body := strings.TrimRight(line, "\r\n")
-	t := strings.TrimLeft(body, " \t")
-	end := strings.IndexAny(t, " \t=")
-	if end < 0 {
-		end = len(t)
-	}
-	if !strings.EqualFold(t[:end], "include") {
+	d, ok := lexDirective(line)
+	if !ok || !strings.EqualFold(d.Key, "include") {
 		return nil, false
 	}
-	rest := strings.TrimLeft(t[end:], " \t")
-	if strings.HasPrefix(rest, "=") {
-		rest = strings.TrimLeft(rest[1:], " \t")
-	}
-
-	n := &includeNode{raw: line}
-	i := 0
-	valueEnd := 0
-	for i < len(rest) {
-		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
-			i++
-		}
-		if i >= len(rest) {
-			break
-		}
-		if rest[i] == '#' {
-			n.Comment = rest[i+1:]
-			break
-		}
-		var arg strings.Builder
-		var quote byte
-	scan:
-		for i < len(rest) {
-			c := rest[i]
-			switch {
-			case quote != 0 && c == quote:
-				quote = 0
-			case quote != 0:
-				arg.WriteByte(c)
-			case c == '"' || c == '\'':
-				quote = c
-			case c == ' ' || c == '\t':
-				break scan
-			default:
-				arg.WriteByte(c)
-			}
-			i++
-		}
-		n.Args = append(n.Args, arg.String())
-		valueEnd = i
-	}
-	n.Value = rest[:valueEnd]
-	return n, true
+	return &includeNode{Value: d.Value, Args: d.Args, Comment: d.Comment, raw: line}, true
 }
 
-// decode parses raw with ssh_config, keeping Include lines away from it.
+// decode parses raw with ssh_config for block structure only. Include lines
+// are kept away from it entirely, and every keyword node it produces is
+// replaced by one lexed from the raw line as OpenSSH would read it.
 func decode(raw []byte) (*ssh_config.Config, error) {
 	lines := splitLines(raw)
 	includes := map[int]*includeNode{} // by line index
-	var order []int
 	var masked strings.Builder
 	masked.Grow(len(raw) + 8)
 	for i, l := range lines {
 		if n, ok := parseIncludeLine(l); ok {
 			n.pos = ssh_config.Position{Line: i + 1, Col: len(indentOf(l)) + 1}
 			includes[i] = n
-			order = append(order, i)
 			masked.WriteByte('#')
 		}
 		masked.WriteString(l)
@@ -120,25 +71,25 @@ func decode(raw []byte) (*ssh_config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(includes) > 0 {
-		restoreIncludes(cfg, lines, includes, order)
-	}
+	restoreNodes(cfg, lines, includes)
 	return cfg, nil
 }
 
-// restoreIncludes swaps the Empty node each masked line produced for its
-// includeNode.
+// restoreNodes swaps each masked Include line's Empty node for its
+// includeNode, and each KV node for a kvNode lexed from its own line.
 //
-// The node is found structurally, by the invariant splicing relies on: within
-// a block, node k is the k-th line after the header. ssh_config's own
-// positions cannot be used, because after a CRLF comment line it reports the
-// next comment on the same line number.
+// Nodes are found structurally, by the invariant splicing relies on: within a
+// block, node k is the k-th line after the header. ssh_config's own positions
+// cannot be used, because after a CRLF comment line it reports the next
+// comment on the same line number.
 //
 // A file whose spans and nodes disagree is read-only (checkAlignment), but its
-// includes must still be followed. There the masked comments are matched in
-// file order by their exact text. A user's own comment with identical text
-// could take the match, which can only swap two lines that read the same.
-func restoreIncludes(cfg *ssh_config.Config, lines []string, includes map[int]*includeNode, order []int) {
+// includes must still be followed and its values shown. There nodes are
+// matched in file order instead: masked comments by their exact text, and
+// keyword nodes against keyword lines when the two sequences agree key by key.
+// A user's own comment with the same text as a masked Include could take its
+// match, which can only swap two lines that read the same.
+func restoreNodes(cfg *ssh_config.Config, lines []string, includes map[int]*includeNode) {
 	spans := blockSpans(lines)
 	aligned := len(spans) == len(cfg.Hosts)
 	for i := 0; aligned && i < len(spans); i++ {
@@ -154,8 +105,10 @@ func restoreIncludes(cfg *ssh_config.Config, lines []string, includes map[int]*i
 			if i > 0 {
 				first++
 			}
-			for k := range h.Nodes {
+			for k, node := range h.Nodes {
 				if n, ok := includes[first+k]; ok {
+					h.Nodes[k] = n
+				} else if n := lexedKV(node, lines[first+k], first+k); n != nil {
 					h.Nodes[k] = n
 				}
 			}
@@ -163,21 +116,76 @@ func restoreIncludes(cfg *ssh_config.Config, lines []string, includes map[int]*i
 		return
 	}
 
+	// Unaligned: Includes first, by text, in file order.
+	var order []int
+	for i := range lines {
+		if _, ok := includes[i]; ok {
+			order = append(order, i)
+		}
+	}
 	next := 0
 	for _, h := range cfg.Hosts {
 		for k, node := range h.Nodes {
 			if next == len(order) {
-				return
+				break
 			}
-			e, ok := node.(*ssh_config.Empty)
-			if !ok {
-				continue
-			}
-			want := strings.TrimRight(lines[order[next]], "\r\n")
-			if e.Comment == want {
+			if e, ok := node.(*ssh_config.Empty); ok && e.Comment == strings.TrimRight(lines[order[next]], "\r\n") {
 				h.Nodes[k] = includes[order[next]]
 				next++
 			}
 		}
+	}
+
+	// Then keyword nodes against keyword lines, all or nothing.
+	var kvLines []int
+	for i, l := range lines {
+		if _, inc := includes[i]; inc || isBlockHeader(l) {
+			continue
+		}
+		if _, ok := lexDirective(l); ok {
+			kvLines = append(kvLines, i)
+		}
+	}
+	type slot struct {
+		h *ssh_config.Host
+		k int
+	}
+	var slots []slot
+	for _, h := range cfg.Hosts {
+		for k, node := range h.Nodes {
+			if _, ok := node.(*ssh_config.KV); ok {
+				slots = append(slots, slot{h, k})
+			}
+		}
+	}
+	if len(slots) != len(kvLines) {
+		return
+	}
+	repl := make([]*kvNode, len(slots))
+	for j, s := range slots {
+		if repl[j] = lexedKV(s.h.Nodes[s.k], lines[kvLines[j]], kvLines[j]); repl[j] == nil {
+			return
+		}
+	}
+	for j, s := range slots {
+		s.h.Nodes[s.k] = repl[j]
+	}
+}
+
+// lexedKV returns a kvNode for line if node is ssh_config's KV for the same
+// keyword, or nil.
+func lexedKV(node ssh_config.Node, line string, index int) *kvNode {
+	kv, ok := node.(*ssh_config.KV)
+	if !ok {
+		return nil
+	}
+	d, ok := lexDirective(line)
+	if !ok || !strings.EqualFold(d.Key, kv.Key) {
+		return nil
+	}
+	return &kvNode{
+		directive: d,
+		raw:       line,
+		pos:       ssh_config.Position{Line: index + 1, Col: len(indentOf(line)) + 1},
 	}
 }

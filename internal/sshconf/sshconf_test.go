@@ -309,6 +309,16 @@ func TestValuesAreReportedAsWritten(t *testing.T) {
 	if got := db.Get("HostName"); got != "db.internal" {
 		t.Errorf("HostName = %q, want db.internal (the = separator should not leak)", got)
 	}
+	// "#" starts a comment only at the start of an argument, as in ssh.
+	for _, p := range db.Params() {
+		if p.Key == "SetEnv" && (p.Value != "TAG=blue#2" || p.Comment != " deploy tag") {
+			t.Errorf("SetEnv = %q, comment %q; want TAG=blue#2, comment \" deploy tag\"", p.Value, p.Comment)
+		}
+	}
+	// Command keywords take the rest of the line; ssh passes "# %n" to the shell.
+	if got := b.Get("LocalCommand"); got != `notify-send "up" # %n` {
+		t.Errorf("LocalCommand = %q, want the whole rest of the line", got)
+	}
 }
 
 func TestSaveIsAtomicAndBacksUp(t *testing.T) {
@@ -799,5 +809,93 @@ func TestIncludeFollowedByCommentIsReportedOnce(t *testing.T) {
 		if got := strings.Join(keys, ","); got != "Include,User" {
 			t.Errorf("eol %q: params %s, want Include,User", eol, got)
 		}
+	}
+}
+
+func TestLexDirective(t *testing.T) {
+	cases := []struct {
+		line                string
+		ok                  bool
+		key, value, comment string
+	}{
+		{"User deploy#tight\n", true, "User", "deploy#tight", ""},
+		{"User deploy #tight\n", true, "User", "deploy", "tight"},
+		{"\tUser=deploy # ops\r\n", true, "User", "deploy", " ops"},
+		{"User = \"a #b\" # c\n", true, "User", `"a #b"`, " c"},
+		{"ProxyCommand nc %h %p # x  \n", true, "ProxyCommand", "nc %h %p # x", ""},
+		{"knownhostscommand=/bin/kh %H #y", true, "knownhostscommand", "/bin/kh %H #y", ""},
+		{"Compression\n", true, "Compression", "", ""},
+		{"  # User x\n", false, "", "", ""},
+		{"   \r\n", false, "", "", ""},
+	}
+	for _, tc := range cases {
+		d, ok := lexDirective(tc.line)
+		if ok != tc.ok || d.Key != tc.key || d.Value != tc.value || d.Comment != tc.comment {
+			t.Errorf("%q: got %v %q %q %q, want %v %q %q %q",
+				tc.line, ok, d.Key, d.Value, d.Comment, tc.ok, tc.key, tc.value, tc.comment)
+		}
+	}
+}
+
+// TestEditingAHashValueKeepsIt is a regression test for values containing "#".
+// ssh_config cut "deploy#tight" at the "#", so Capsula showed "deploy", and a
+// line whose comment was edited came back as "deploy #tight": a real comment,
+// and a different user.
+func TestEditingAHashValueKeepsIt(t *testing.T) {
+	in := "Host h\n  User deploy#tight\n  ProxyCommand nc %h %p # via nc\n"
+	path := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := findHost(t, set, "h")
+	if got := b.Get("User"); got != "deploy#tight" {
+		t.Fatalf("User = %q, want deploy#tight", got)
+	}
+	params := b.Params()
+	params[0].Comment = " ops"
+	if err := b.Update(b.Patterns, params); err != nil {
+		t.Fatal(err)
+	}
+	want := "Host h\n  User deploy#tight # ops\n  ProxyCommand nc %h %p # via nc\n"
+	if got := string(set.Files[0].Bytes()); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestRejectsValuesSshWouldReadDifferently is the guard for an edit that
+// reports success and writes something else. "a #b" is written as asked, and
+// ssh reads User=a with a comment.
+func TestRejectsValuesSshWouldReadDifferently(t *testing.T) {
+	bad := []Param{
+		{Key: "User", Value: "a #b"},
+		{Key: "User", Value: "a\t#b"},
+		{Key: "ProxyCommand", Value: "nc %h %p", Comment: " note"},
+	}
+	for _, p := range bad {
+		set := loadCopy(t, "messy.conf")
+		before := string(set.Files[0].Bytes())
+		b := findHost(t, set, "db")
+		if err := b.Update(b.Patterns, append(b.Params(), p)); err == nil {
+			t.Errorf("%s %q (comment %q) was accepted", p.Key, p.Value, p.Comment)
+		}
+		if _, err := set.AddHost(set.Files[0], []string{"new"}, []Param{p}); err == nil {
+			t.Errorf("AddHost: %s %q (comment %q) was accepted", p.Key, p.Value, p.Comment)
+		}
+		if got := string(set.Files[0].Bytes()); got != before {
+			t.Errorf("a rejected edit changed the file")
+		}
+	}
+
+	set := loadCopy(t, "messy.conf")
+	b := findHost(t, set, "db")
+	if err := b.Update(b.Patterns, append(b.Params(), Param{Key: "User", Value: " a#b  "})); err != nil {
+		t.Fatalf("a '#' inside a value, padded with spaces, should be accepted: %v", err)
+	}
+	if !strings.Contains(string(set.Files[0].Bytes()), "\n  User a#b\n") {
+		t.Errorf("want the value written trimmed, got:\n%s", set.Files[0].Bytes())
 	}
 }
