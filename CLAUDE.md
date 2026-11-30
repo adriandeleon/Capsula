@@ -82,6 +82,14 @@ lines into comments before the library sees them and swaps in its own
 `ssh_config.DecodeBytes` directly. → `TestIncludeVariantsLoad`,
 `TestDecodeNeverResolvesIncludes`
 
+**`ssh_config` ends a value at any `#`**, but ssh starts a comment only at a
+`#` that begins a word outside quotes, and the four `*Command` keywords take
+the whole rest of the line. `decode` swaps every `KV` for a `kvNode` lexed by
+`lexDirective` (`internal/sshconf/lex.go`); read keyword nodes through
+`keyword()`, never `KV.Value`. Edits are re-read with the same lexer and
+refused unless every param reads back exactly. → `TestLexDirective`,
+`TestEditingAHashValueKeepsIt`, `TestRejectsValuesSshWouldReadDifferently`
+
 **An edit must be committed into `f.lines` immediately.** An earlier design kept
 rendered text in a side map; that works exactly once, because the second edit
 indexes the new node list against the old lines.

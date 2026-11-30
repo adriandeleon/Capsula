@@ -39,6 +39,7 @@ func (s *Set) AddHost(f *File, patterns []string, params []Param) (*Block, error
 	if err := validatePatterns(patterns); err != nil {
 		return nil, err
 	}
+	params = trimValues(params)
 	if err := validateParams(params); err != nil {
 		return nil, err
 	}
@@ -55,6 +56,9 @@ func (s *Set) AddHost(f *File, patterns []string, params []Param) (*Block, error
 	// second (empty) block and trip the one-block check below.
 	host, err := parseBlock(body)
 	if err != nil {
+		return nil, err
+	}
+	if err := verifyReadBack(host, params); err != nil {
 		return nil, err
 	}
 
@@ -116,6 +120,7 @@ func (b *Block) Update(patterns []string, params []Param) error {
 			return err
 		}
 	}
+	params = trimValues(params)
 	if err := validateParams(params); err != nil {
 		return err
 	}
@@ -123,6 +128,9 @@ func (b *Block) Update(patterns []string, params []Param) error {
 	text := b.render(patterns, params)
 	host, err := parseBlock(text)
 	if err != nil {
+		return err
+	}
+	if err := verifyReadBack(host, params); err != nil {
 		return err
 	}
 	if b.Kind != KindGlobal && kindOf(host) != b.Kind {
@@ -212,7 +220,7 @@ func (b *Block) render(patterns []string, params []Param) string {
 			emit(line)
 			continue
 		}
-		kv, isKV := n.(*ssh_config.KV)
+		key, value, comment, isKV := keyword(n)
 		if !isKV {
 			// Blank line or comment: never rewritten.
 			emit(line)
@@ -221,11 +229,11 @@ func (b *Block) render(patterns []string, params []Param) string {
 		if indent == "" {
 			indent = indentOf(line)
 		}
-		p, ok := take(kv.Key)
+		p, ok := take(key)
 		if !ok {
 			continue // keyword removed
 		}
-		if p.Value == renderedValue(kv) && p.Comment == kv.Comment && p.Key == kv.Key {
+		if p.Value == value && p.Comment == comment && p.Key == key {
 			emit(line) // unchanged: keep the original spacing verbatim
 			continue
 		}
@@ -350,6 +358,61 @@ func validateParams(params []Param) error {
 		if strings.ContainsAny(p.Comment, "\r\n") {
 			return fmt.Errorf("comment for %s spans multiple lines", p.Key)
 		}
+		if p.Comment != "" && commandKeywords[strings.ToLower(p.Key)] {
+			return fmt.Errorf("%s cannot carry a comment: ssh passes the rest of the line to the command", p.Key)
+		}
+	}
+	return nil
+}
+
+// trimValues drops surrounding whitespace from values. ssh ignores it, so
+// keeping it would only make a line read back differently from what was asked.
+func trimValues(params []Param) []Param {
+	out := make([]Param, len(params))
+	for i, p := range params {
+		p.Value = strings.TrimSpace(p.Value)
+		out[i] = p
+	}
+	return out
+}
+
+// verifyReadBack checks that every requested param reads back from the
+// rendered block exactly, lexed the way ssh will read it. A value such as
+// "a #b" is otherwise written as asked and read by ssh as "a" with a comment:
+// the edit reports success and changes something else.
+func verifyReadBack(host *ssh_config.Host, params []Param) error {
+	var got []Param
+	for _, n := range host.Nodes {
+		if k, v, c, ok := keyword(n); ok {
+			got = append(got, Param{Key: k, Value: v, Comment: c})
+		} else if inc, ok := n.(*includeNode); ok {
+			got = append(got, Param{Key: "Include", Value: inc.Value, Comment: inc.Comment})
+		}
+	}
+	used := make([]bool, len(got))
+	for _, p := range params {
+		found := false
+		for j, g := range got {
+			if !used[j] && g == p {
+				used[j], found = true, true
+				break
+			}
+		}
+		if found {
+			continue
+		}
+		for j, g := range got {
+			if !used[j] && strings.EqualFold(g.Key, p.Key) {
+				if g.Value != p.Value {
+					return fmt.Errorf("%s %q would be read by ssh as %q", p.Key, p.Value, g.Value)
+				}
+				return fmt.Errorf("comment on %s %q would be read by ssh as %q", p.Key, p.Comment, g.Comment)
+			}
+		}
+		return fmt.Errorf("%s %q would not be read back by ssh", p.Key, p.Value)
+	}
+	if len(got) != len(params) {
+		return errors.New("render produced keyword lines that were not asked for")
 	}
 	return nil
 }

@@ -24,6 +24,16 @@ All notable changes to Capsula are recorded here. The format follows
   The parsing library resolved `Include` on its own, even for a `-config` file
   elsewhere; Capsula now does all `Include` resolution itself.
 
+- A `#` inside a value is now read the way ssh reads it: as part of the value
+  unless it starts a word. `User deploy#tight` was shown as `deploy` with a
+  comment, and editing that line's comment rewrote it as a real comment,
+  changing the user. `ProxyCommand`, `LocalCommand`, `RemoteCommand` and
+  `KnownHostsCommand` keep everything after the keyword, as ssh does.
+- Values that ssh would read back differently are refused instead of written.
+  A pasted `a #b` used to be saved as asked and read by ssh as `a`. A comment
+  on a command keyword is refused too, since ssh would pass it to the command.
+  Spaces around a value are trimmed.
+
 ## [0.1.0] - 2026-08-13
 
 First release.
