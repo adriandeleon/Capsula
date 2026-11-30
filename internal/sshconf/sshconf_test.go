@@ -632,3 +632,172 @@ func TestAddDeleteCycleDoesNotAccumulateBlankLines(t *testing.T) {
 		t.Errorf("add/delete cycle changed the file\n--- before ---\n%q\n--- after ---\n%q", before, got)
 	}
 }
+
+// TestEditKeepsIncludeInsideABlock is a regression test for an Include line
+// that was duplicated by every edit. Params reports an Include inside a block
+// as a param, and MergeParams passes it through untouched, so it came back to
+// render twice: once as the verbatim line, and again as an "unused" param
+// appended at the end of the block. Each edit added another copy, and ssh
+// processes each one.
+func TestEditKeepsIncludeInsideABlock(t *testing.T) {
+	in := "Host inc\n" +
+		"\tHostName inc.example.com\n" +
+		"\tInclude extra/*.conf # per-host extras\n" +
+		"\tUser me\n" +
+		"\n" +
+		"Host after\n" +
+		"  HostName after.example.com\n"
+	want := "Host inc\n" +
+		"\tHostName new.example.com\n" +
+		"\tInclude extra/*.conf # per-host extras\n" +
+		"\tUser me\n" +
+		"\n" +
+		"Host after\n" +
+		"  HostName after.example.com\n"
+
+	path := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Twice: a duplicate that only appears on the second edit is still a
+	// duplicate.
+	for i := range 2 {
+		b := findHost(t, set, "inc")
+		params := MergeParams(b.Params(), map[string]string{"HostName": "new.example.com"}, []string{"HostName", "User"})
+		if err := b.Update(b.Patterns, params); err != nil {
+			t.Fatalf("edit %d: %v", i+1, err)
+		}
+		if got := string(set.Files[0].Bytes()); got != want {
+			t.Fatalf("edit %d:\n got %q\nwant %q", i+1, got, want)
+		}
+	}
+}
+
+func TestParseIncludeLine(t *testing.T) {
+	cases := []struct {
+		line    string
+		ok      bool
+		value   string
+		args    []string
+		comment string
+	}{
+		{"Include a.conf\n", true, "a.conf", []string{"a.conf"}, ""},
+		{"  include a.conf # note\n", true, "a.conf", []string{"a.conf"}, " note"},
+		{"\tInclude=a.conf\r\n", true, "a.conf", []string{"a.conf"}, ""},
+		{"Include = a.conf  b.conf \n", true, "a.conf  b.conf", []string{"a.conf", "b.conf"}, ""},
+		{`Include "my dir/*.conf" b#c.conf #x`, true, `"my dir/*.conf" b#c.conf`, []string{"my dir/*.conf", "b#c.conf"}, "x"},
+		{"Include\n", true, "", nil, ""},
+		{"IncludeX a.conf\n", false, "", nil, ""},
+		{"# Include a.conf\n", false, "", nil, ""},
+		{"Host include\n", false, "", nil, ""},
+	}
+	for _, tc := range cases {
+		n, ok := parseIncludeLine(tc.line)
+		if ok != tc.ok {
+			t.Errorf("%q: ok = %v, want %v", tc.line, ok, tc.ok)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		if n.Value != tc.value || n.Comment != tc.comment || strings.Join(n.Args, "|") != strings.Join(tc.args, "|") {
+			t.Errorf("%q: got value %q args %q comment %q, want %q %q %q",
+				tc.line, n.Value, n.Args, n.Comment, tc.value, tc.args, tc.comment)
+		}
+	}
+}
+
+// TestIncludeVariantsLoad is a regression test for configs that failed to load
+// at all. ssh_config split Include arguments on single spaces, so a trailing
+// comment, a trailing space or two spaces between paths produced an empty
+// argument, which resolved to ~/.ssh itself and failed the whole parse.
+func TestIncludeVariantsLoad(t *testing.T) {
+	lines := []string{
+		"Include a.conf # work hosts\n",
+		"Include a.conf \n",
+		"Include a.conf  \"b c.conf\"\n",
+		"Include=a.conf\t# tabbed\n", // CRLF is covered by TestParseIncludeLine
+	}
+	for _, line := range lines {
+		t.Run(strings.TrimSpace(line), func(t *testing.T) {
+			dir := t.TempDir()
+			for name, body := range map[string]string{"a.conf": "Host a\n", "b c.conf": "Host bc\n"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			in := "# top\n" + line + "\nHost main\n  HostName main.example.com\n"
+			path := filepath.Join(dir, "config")
+			if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			set, err := Load(path)
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			findHost(t, set, "a")
+			findHost(t, set, "main")
+			if strings.Contains(line, "b c.conf") {
+				findHost(t, set, "bc")
+			}
+			if got := string(set.Files[0].Bytes()); got != in {
+				t.Errorf("round trip:\n got %q\nwant %q", got, in)
+			}
+			if !set.Files[0].Editable() {
+				t.Error("file should be editable")
+			}
+		})
+	}
+}
+
+// TestDecodeNeverResolvesIncludes pins that parsing does no I/O for Include.
+// ssh_config resolved Include while parsing, against the real ~/.ssh whatever
+// file it was given, and read what it found. Capsula follows includes itself,
+// relative to the including file. An Include naming a directory made the
+// library fail with "is a directory"; decode must not look at the path at all.
+func TestDecodeNeverResolvesIncludes(t *testing.T) {
+	cfg, err := decode([]byte("Include " + t.TempDir() + "\nHost x\n  Include " + t.TempDir() + " # c\n"))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	var incs int
+	for _, h := range cfg.Hosts {
+		for _, n := range h.Nodes {
+			if _, ok := n.(*includeNode); ok {
+				incs++
+			}
+		}
+	}
+	if incs != 2 {
+		t.Errorf("got %d include nodes, want 2", incs)
+	}
+}
+
+// TestIncludeFollowedByCommentIsReportedOnce is a regression test for mapping
+// masked Include lines back by ssh_config's line numbers: in a CRLF file the
+// "#" comment after an Include reported the Include's line number, so it was
+// reported as a second Include.
+func TestIncludeFollowedByCommentIsReportedOnce(t *testing.T) {
+	for _, eol := range []string{"\n", "\r\n"} {
+		in := "Host a" + eol + "  Include x.conf" + eol + "#" + eol + "  User u" + eol
+		path := filepath.Join(t.TempDir(), "config")
+		if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		set, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, p := range findHost(t, set, "a").Params() {
+			keys = append(keys, p.Key)
+		}
+		if got := strings.Join(keys, ","); got != "Include,User" {
+			t.Errorf("eol %q: params %s, want Include,User", eol, got)
+		}
+	}
+}

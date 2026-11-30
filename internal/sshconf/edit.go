@@ -203,9 +203,18 @@ func (b *Block) render(patterns []string, params []Param) string {
 		if offset+i < len(raw) {
 			line = raw[offset+i]
 		}
+		if _, isInclude := n.(*includeNode); isInclude {
+			// Never rewritten, but it must consume the "Include" param that
+			// Params reported and MergeParams passed through. Left unused, that
+			// param is appended below as a second copy of the directive, and
+			// every further edit adds another.
+			take("Include")
+			emit(line)
+			continue
+		}
 		kv, isKV := n.(*ssh_config.KV)
 		if !isKV {
-			// Blank line, comment, or Include: never rewritten.
+			// Blank line or comment: never rewritten.
 			emit(line)
 			continue
 		}
@@ -259,7 +268,7 @@ func paramLine(indent string, p Param, eol string) string {
 
 // parseBlock re-parses rendered text as a check that it says what was meant.
 func parseBlock(text string) (*ssh_config.Host, error) {
-	cfg, err := ssh_config.DecodeBytes([]byte(text))
+	cfg, err := decode([]byte(text))
 	if err != nil {
 		return nil, fmt.Errorf("render produced invalid config: %w", err)
 	}

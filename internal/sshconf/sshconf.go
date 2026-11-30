@@ -193,7 +193,7 @@ func (s *Set) load(path string, depth int, seen map[string]bool) error {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 
-	cfg, err := ssh_config.DecodeBytes(raw)
+	cfg, err := decode(raw)
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
@@ -240,29 +240,15 @@ func checkAlignment(f *File) bool {
 	return true
 }
 
-// includedPaths extracts and expands the targets of every Include directive in
-// cfg.
-//
-// The directive list is unexported in ssh_config, so the arguments are
-// recovered from Include.String(). That is deliberate: the alternative is
-// re-lexing the file ourselves, and String() is the same text the library will
-// write back, so the two cannot drift apart.
+// includedPaths expands the targets of every Include directive in cfg.
 func includedPaths(cfg *ssh_config.Config, dir string) []string {
 	var out []string
 	for _, h := range cfg.Hosts {
 		for _, n := range h.Nodes {
-			inc, ok := n.(*ssh_config.Include)
-			if !ok {
-				continue
-			}
-			line := strings.TrimSpace(inc.String())
-			if i := strings.Index(line, "#"); i >= 0 {
-				line = strings.TrimSpace(line[:i])
-			}
-			line = strings.TrimSpace(strings.TrimPrefix(line, "Include"))
-			line = strings.TrimSpace(strings.TrimPrefix(line, "="))
-			for _, arg := range strings.Fields(line) {
-				out = append(out, expandIncludeArg(arg, dir)...)
+			if inc, ok := n.(*includeNode); ok {
+				for _, arg := range inc.Args {
+					out = append(out, expandIncludeArg(arg, dir)...)
+				}
 			}
 		}
 	}
@@ -392,10 +378,8 @@ func (b *Block) Params() []Param {
 		switch v := n.(type) {
 		case *ssh_config.KV:
 			out = append(out, Param{Key: v.Key, Value: renderedValue(v), Comment: v.Comment})
-		case *ssh_config.Include:
-			line := strings.TrimSpace(v.String())
-			line = strings.TrimSpace(strings.TrimPrefix(line, "Include"))
-			out = append(out, Param{Key: "Include", Value: strings.TrimSpace(strings.TrimPrefix(line, "=")), Comment: v.Comment})
+		case *includeNode:
+			out = append(out, Param{Key: "Include", Value: v.Value, Comment: v.Comment})
 		}
 	}
 	return out

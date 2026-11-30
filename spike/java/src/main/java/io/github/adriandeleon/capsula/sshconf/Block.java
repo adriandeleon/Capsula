@@ -127,7 +127,7 @@ public final class Block {
             String rawLine = raw.get(i);
             Line l = Line.lex(rawLine);
             if (l.type() == Line.Type.INCLUDE) {
-                // Never rewritten. Unlike the Go version, it also consumes the
+                // Never rewritten. Like the Go version, it also consumes the
                 // matching "Include" param, which params() reported and
                 // MergeParams passes through; otherwise that param would be
                 // appended below as a duplicate Include line.
