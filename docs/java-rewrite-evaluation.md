@@ -204,12 +204,12 @@ These are independent of any rewrite. All of them reproduce on `master`.
 | # | severity | bug | trigger |
 |---|---|---|---|
 | 1 | **critical** — **fixed** (unreleased; `TestUpdateLastBlockOfFileWithNoTrailingNewline`) | `Update` welds a new keyword onto an unterminated last line: `HostName a.example.com  User me`. ssh then rejects the **entire file**, so every host breaks. If that last line is a comment, the edit silently becomes part of the comment instead. | Edit the last block of a file with no trailing newline and add a keyword, e.g. filling in an empty form field. `TestAddHostAfterFileWithNoTrailingNewline` covers `AddHost` only. |
-| 2 | high | A config containing `Include foo.conf # note` **fails to load at all**. kevinburke treats the comment as more paths. | Any Include with a trailing comment |
+| 2 | high — **fixed** (unreleased; `TestIncludeVariantsLoad`) | A config containing `Include foo.conf # note` **fails to load at all**. kevinburke splits the arguments on single spaces, and the resulting empty argument resolves to `~/.ssh` itself. | Any Include with a trailing comment, a trailing space, or two spaces between paths |
 | 3 | high — **fixed** (unreleased; `TestEditKeepsIncludeInsideABlock`) | Editing a host block that contains an `Include` duplicates the Include line. `Params()` reports it, `MergeParams` passes it through, and `render` writes the node and then appends the "unused" param. | Edit through the form. The copy lands after the block's trailing blank line, and every further edit adds another. |
 | 4 | medium | `#` inside a value is read as a comment: `User deploy#tight` → `deploy` + comment `tight`, but ssh reads `deploy#tight`. Editing such a line writes the wrong value. Command keywords (`ProxyCommand … # x`) are also split, although ssh keeps the `# x`. | `#` without a space before it, or after a command keyword |
 | 5 | medium | Values that would read back differently, such as `a #b`, are accepted and written. ssh then reads `a`. | Pasted value containing ` #` |
 | 6 | low | Any CRLF line, or a final whitespace-only line without a newline, makes the file **read-only**: `checkAlignment` fails. This is safe, but the README says CRLF is handled. | Configs edited on Windows |
-| 7 | low | kevinburke resolves `Include` against the real `~/.ssh` while parsing, even for `-config` files and test fixtures. | Always |
+| 7 | low — **fixed** (unreleased; `TestDecodeNeverResolvesIncludes`) | kevinburke resolves `Include` against the real `~/.ssh` while parsing, even for `-config` files and test fixtures. | Always |
 | 8 | test | `TestNoBannerWhenPermissionsAreFine` in `internal/ui` fails under umask `002`, because `t.TempDir()` comes out `0775`. | Developer machines with umask 002 |
 
 1, 2, 3, 6 and 7 come from working around `kevinburke/ssh_config`. Owning the

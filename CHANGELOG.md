@@ -17,6 +17,12 @@ All notable changes to Capsula are recorded here. The format follows
 - Editing a host whose block contains an `Include` line no longer writes a
   second copy of that `Include` at the end of the block. Each further edit
   added another copy, and ssh processes every one.
+- A config with an `Include` line followed by a comment, a trailing space, or
+  two spaces between paths now loads. Before, Capsula refused to open it at
+  all.
+- Parsing no longer reads files under the real `~/.ssh` behind Capsula's back.
+  The parsing library resolved `Include` on its own, even for a `-config` file
+  elsewhere; Capsula now does all `Include` resolution itself.
 
 ## [0.1.0] - 2026-08-13
 

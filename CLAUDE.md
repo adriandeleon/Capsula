@@ -74,6 +74,14 @@ why edits go through render-then-reparse. → `TestUpdateActuallyWritesTheNewVal
 unexported with no setter. New content is rendered as text and re-parsed so the
 library's own lexer fills in the private fields.
 
+**`ssh_config` resolves `Include` while it parses**, against the real
+`~/.ssh`, splitting arguments on single spaces, so `Include a.conf # note`
+failed the whole load. `decode` (`internal/sshconf/include.go`) turns Include
+lines into comments before the library sees them and swaps in its own
+`includeNode`; Capsula follows includes itself. Never call
+`ssh_config.DecodeBytes` directly. → `TestIncludeVariantsLoad`,
+`TestDecodeNeverResolvesIncludes`
+
 **An edit must be committed into `f.lines` immediately.** An earlier design kept
 rendered text in a side map; that works exactly once, because the second edit
 indexes the new node list against the old lines.
