@@ -64,7 +64,13 @@ func decode(raw []byte) (*ssh_config.Config, error) {
 			includes[i] = n
 			masked.WriteByte('#')
 		}
-		masked.WriteString(l)
+		// ssh_config needs one node per line (see restoreNodes), and two line
+		// shapes break that. It emits an extra Empty node for every CRLF line
+		// ending, and none at all for a whitespace-only last line with no
+		// newline. So it is given LF endings and a terminated last line. Only
+		// its view changes: the raw lines Capsula writes back keep their bytes.
+		masked.WriteString(strings.TrimRight(l, "\r\n"))
+		masked.WriteByte('\n')
 	}
 
 	cfg, err := ssh_config.DecodeBytes([]byte(masked.String()))

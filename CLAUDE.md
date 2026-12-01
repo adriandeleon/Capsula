@@ -82,6 +82,12 @@ lines into comments before the library sees them and swaps in its own
 `ssh_config.DecodeBytes` directly. → `TestIncludeVariantsLoad`,
 `TestDecodeNeverResolvesIncludes`
 
+**`ssh_config` miscounts lines**: it emits an extra node for every CRLF
+ending and none for a whitespace-only last line without a newline, which used
+to make such files read-only. `decode` hands it LF-only, terminated text;
+Capsula's own lines keep their bytes. → `TestCRLFFilesAreEditable`,
+`TestUnusualLineShapesAreEditable`
+
 **`ssh_config` ends a value at any `#`**, but ssh starts a comment only at a
 `#` that begins a word outside quotes, and the four `*Command` keywords take
 the whole rest of the line. `decode` swaps every `KV` for a `kvNode` lexed by

@@ -208,9 +208,9 @@ These are independent of any rewrite. All of them reproduce on `master`.
 | 3 | high — **fixed** (unreleased; `TestEditKeepsIncludeInsideABlock`) | Editing a host block that contains an `Include` duplicates the Include line. `Params()` reports it, `MergeParams` passes it through, and `render` writes the node and then appends the "unused" param. | Edit through the form. The copy lands after the block's trailing blank line, and every further edit adds another. |
 | 4 | medium — **fixed** (unreleased; `TestEditingAHashValueKeepsIt`) | `#` inside a value is read as a comment: `User deploy#tight` → `deploy` + comment `tight`, but ssh reads `deploy#tight`. Editing such a line writes the wrong value. Command keywords (`ProxyCommand … # x`) are also split, although ssh keeps the `# x`. | `#` without a space before it, or after a command keyword |
 | 5 | medium — **fixed** (unreleased; `TestRejectsValuesSshWouldReadDifferently`) | Values that would read back differently, such as `a #b`, are accepted and written. ssh then reads `a`. | Pasted value containing ` #` |
-| 6 | low | Any CRLF line, or a final whitespace-only line without a newline, makes the file **read-only**: `checkAlignment` fails. This is safe, but the README says CRLF is handled. | Configs edited on Windows |
+| 6 | low — **fixed** (unreleased; `TestCRLFFilesAreEditable`) | Any CRLF line, or a final whitespace-only line without a newline, makes the file **read-only**: `checkAlignment` fails. This is safe, but the README says CRLF is handled. | Configs edited on Windows |
 | 7 | low — **fixed** (unreleased; `TestDecodeNeverResolvesIncludes`) | kevinburke resolves `Include` against the real `~/.ssh` while parsing, even for `-config` files and test fixtures. | Always |
-| 8 | test | `TestNoBannerWhenPermissionsAreFine` in `internal/ui` fails under umask `002`, because `t.TempDir()` comes out `0775`. | Developer machines with umask 002 |
+| 8 | test — **fixed** (unreleased) | `TestNoBannerWhenPermissionsAreFine` in `internal/ui` fails under umask `002`, because `t.TempDir()` comes out `0775`. | Developer machines with umask 002 |
 
 1, 2, 3, 6 and 7 come from working around `kevinburke/ssh_config`. Owning the
 lexer (as the Java spike does) removes them. The same move is available

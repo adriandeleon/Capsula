@@ -33,6 +33,16 @@ All notable changes to Capsula are recorded here. The format follows
   A pasted `a #b` used to be saved as asked and read by ssh as `a`. A comment
   on a command keyword is refused too, since ssh would pass it to the command.
   Spaces around a value are trimmed.
+- Files with Windows (CRLF) line endings can be edited. Any CRLF line, or a
+  last line of only spaces with no newline, used to make the whole file
+  read-only. Edits keep each line's own ending, and new lines use the file's
+  dominant one.
+
+### Infrastructure
+
+- The test suite passes under any umask. Two interface tests failed under
+  umask `002`, because their temporary directory came out group-writable and
+  the permission audit rightly flagged it.
 
 ## [0.1.0] - 2026-08-13
 
