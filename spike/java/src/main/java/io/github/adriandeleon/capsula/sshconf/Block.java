@@ -122,7 +122,9 @@ public final class Block {
         }
 
         boolean[] used = new boolean[params.size()];
-        String indent = "";
+        // Taken from the first keyword line; null until one is seen, because ""
+        // is a real indent (preamble defaults are usually flush left).
+        String indent = null;
         // New keywords go after the last keyword line, not at the very end of
         // the block, where they would follow the blank line and any comment
         // introducing the next Host. Same rule as the Go version.
@@ -146,7 +148,7 @@ public final class Block {
                 continue;
             }
             at = body.size(); // after this line, or where it was if removed
-            if (indent.isEmpty()) indent = l.indent();
+            if (indent == null) indent = l.indent();
             int j = take(params, used, Text.decode(l.key()));
             if (j < 0) continue; // keyword removed
             Param p = params.get(j);
@@ -174,7 +176,9 @@ public final class Block {
                 }
             }
         }
-        if (indent.isEmpty()) indent = file.inferIndent();
+        // A Host block with no keywords yet follows the file's house style; the
+        // preamble stays flush left. Same rule as the Go version.
+        if (indent == null) indent = kind == Kind.GLOBAL ? "" : file.inferIndent();
         for (String line : body.subList(0, at)) emit(sb, line, eol);
         for (int j = 0; j < params.size(); j++) if (!used[j]) emit(sb, paramLine(indent, params.get(j), eol), eol);
         for (String line : body.subList(at, body.size())) emit(sb, line, eol);

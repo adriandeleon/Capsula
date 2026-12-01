@@ -41,6 +41,10 @@ All notable changes to Capsula are recorded here. The format follows
   It used to land at the very end of the block, below the blank line and any
   comment introducing the next host, where it read as belonging to the wrong
   host. ssh read it correctly either way.
+- A keyword added to the defaults at the top of the file is written flush
+  left, as top-level defaults usually are, or with the indentation of the
+  defaults already there. It used to take the indentation of the host blocks,
+  even when the existing defaults were flush left.
 - A relative `Include` path is now looked up in `~/.ssh`, as ssh does, rather
   than next to the file that contains it. The two differ for a config given
   with `-config` outside `~/.ssh`: Capsula listed and edited hosts from files
