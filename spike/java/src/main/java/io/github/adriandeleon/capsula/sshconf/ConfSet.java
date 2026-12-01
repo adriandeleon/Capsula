@@ -41,7 +41,7 @@ public final class ConfSet {
         }
         ConfFile f = new ConfFile(path, ConfFile.splitLines(Text.fromBytes(raw)));
         files.add(f);
-        Path dir = path.toAbsolutePath().getParent();
+        Path dir = Path.of(System.getProperty("user.home"), ".ssh");
         for (String l : f.lines) {
             Line x = Line.lex(l);
             if (x.type() != Line.Type.INCLUDE) continue;
@@ -49,11 +49,16 @@ public final class ConfSet {
         }
     }
 
-    /** Resolves one Include argument. Relative paths are taken against the including file's directory. */
-    static List<Path> expandInclude(String arg, Path dir) throws IOException {
-        arg = arg.replace("\"", "");
+    /**
+     * Resolves one Include argument. As in OpenSSH, a relative path in a user
+     * config is taken against ~/.ssh (sshDir), wherever the config lives: ssh
+     * treats a file given with -F as a user config. Same rule as the Go version.
+     */
+    static List<Path> expandInclude(String arg, Path sshDir) throws IOException {
+        arg = arg.replace("\"", ""); // words() splits on whitespace and keeps quotes
         if (arg.isEmpty()) return List.of();
-        if (arg.startsWith("~")) arg = System.getProperty("user.home") + arg.substring(1);
+        if (arg.equals("~") || arg.startsWith("~/")) arg = System.getProperty("user.home") + arg.substring(1);
+        Path dir = sshDir;
         Path p = dir.resolve(arg);
         if (!Validate.containsAny(arg, "*?[")) return List.of(p);
         return glob(p);

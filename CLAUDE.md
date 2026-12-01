@@ -7,7 +7,9 @@ binary `capsula`.
 ## Commands
 
 - Run: `go run ./cmd/capsula` (add `-config testdata/whatever` to avoid touching
-  your real config)
+  your real config). A relative `Include` in that file still resolves against
+  your real `~/.ssh`, as `ssh -F` does; run with `HOME=$(mktemp -d)` to keep
+  it away from your real files.
 - Build: `make build` ⇒ `./capsula`
 - Test: `make test`; `make race` (the probe package fans out a goroutine per
   host); `make lint` = `gofmt -l .` + `go vet ./...`

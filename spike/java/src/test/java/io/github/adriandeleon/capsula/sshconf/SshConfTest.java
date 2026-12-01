@@ -17,6 +17,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -35,6 +37,36 @@ class SshConfTest {
     Path tmp;
 
     // TestRoundTrip: the load-bearing test.
+    /**
+     * Relative Include paths resolve against ~/.ssh, so every test runs with
+     * user.home pointing at an empty temporary home rather than the real one.
+     */
+    private String realHome;
+
+    @BeforeEach
+    void fakeHome() throws IOException {
+        realHome = System.getProperty("user.home");
+        Path home = tmp.resolve("home");
+        Files.createDirectories(home.resolve(".ssh"));
+        System.setProperty("user.home", home.toString());
+    }
+
+    @AfterEach
+    void restoreHome() {
+        System.setProperty("user.home", realHome);
+    }
+
+    /** Lays out root.conf and conf.d as the fake home's ~/.ssh; returns the config path. */
+    private Path homeWithRootConf() throws IOException {
+        Path ssh = Path.of(System.getProperty("user.home"), ".ssh");
+        Files.copy(TESTDATA.resolve("root.conf"), ssh.resolve("config"));
+        Files.createDirectories(ssh.resolve("conf.d"));
+        try (Stream<Path> s = Files.list(TESTDATA.resolve("conf.d"))) {
+            for (Path f : s.toList()) Files.copy(f, ssh.resolve("conf.d").resolve(f.getFileName()));
+        }
+        return ssh.resolve("config");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
         "messy.conf", "global.conf", "match.conf", "root.conf",
@@ -94,7 +126,7 @@ class SshConfTest {
 
     @Test
     void editingAppendsToTheRightFile() throws Exception {
-        ConfSet set = ConfSet.load(TESTDATA.resolve("root.conf"));
+        ConfSet set = ConfSet.load(homeWithRootConf());
         Block nas = set.hosts().stream().filter(b -> b.alias().equals("nas")).findFirst().orElseThrow();
         assertEquals("20-home.conf", nas.file().path().getFileName().toString());
         assertFalse(set.files().getFirst().dirty());
@@ -127,7 +159,7 @@ class SshConfTest {
 
     @Test
     void includeResolution() throws Exception {
-        ConfSet set = ConfSet.load(TESTDATA.resolve("root.conf"));
+        ConfSet set = ConfSet.load(homeWithRootConf());
         assertEquals(3, set.files().size(), set.files().toString());
         List<String> aliases = set.hosts().stream().map(Block::alias).toList();
         assertTrue(aliases.containsAll(List.of("direct", "jira", "nas")), aliases.toString());
@@ -314,7 +346,7 @@ class SshConfTest {
         assertEquals("Host no-newline\n  HostName end.example.com\n  User me\n", text(set));
     }
 
-    /** Go duplicates the Include line here (render writes the node, then appends the unused param). */
+    /** Go used to duplicate the Include line here (render wrote the node, then appended the unused param). */
     @Test
     void editingABlockWithIncludeDoesNotDuplicateIt() throws Exception {
         Path p = tmp.resolve("config");

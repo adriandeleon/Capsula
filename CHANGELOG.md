@@ -41,6 +41,11 @@ All notable changes to Capsula are recorded here. The format follows
   It used to land at the very end of the block, below the blank line and any
   comment introducing the next host, where it read as belonging to the wrong
   host. ssh read it correctly either way.
+- A relative `Include` path is now looked up in `~/.ssh`, as ssh does, rather
+  than next to the file that contains it. The two differ for a config given
+  with `-config` outside `~/.ssh`: Capsula listed and edited hosts from files
+  next to it, while ssh, given the same file with `-F`, read the ones in
+  `~/.ssh`.
 
 ### Infrastructure
 

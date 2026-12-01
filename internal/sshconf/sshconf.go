@@ -208,7 +208,7 @@ func (s *Set) load(path string, depth int, seen map[string]bool) error {
 	f.aligned = checkAlignment(f)
 	s.Files = append(s.Files, f)
 
-	for _, inc := range includedPaths(cfg, filepath.Dir(path)) {
+	for _, inc := range includedPaths(cfg, userSSHDir()) {
 		if err := s.load(inc, depth+1, seen); err != nil {
 			return err
 		}
@@ -255,21 +255,42 @@ func includedPaths(cfg *ssh_config.Config, dir string) []string {
 	return out
 }
 
-// expandIncludeArg resolves one Include argument to concrete paths. Per
-// ssh_config(5), a relative path in a user config is taken relative to ~/.ssh,
-// not the working directory.
-func expandIncludeArg(arg, dir string) []string {
-	arg = strings.Trim(arg, `"`)
+// userSSHDir is where a relative Include path is resolved: ~/.ssh, or "" if
+// the home directory is unknown.
+//
+// Per ssh_config(5), a relative path in a user configuration is taken relative
+// to ~/.ssh, not to the file that contains it. ssh treats a file given with -F
+// as a user configuration, so this holds wherever the root config lives
+// (checked with ssh -G on OpenSSH 10.0). Capsula passes -F to ssh, so
+// resolving any other way would list and edit hosts from files ssh never
+// reads.
+func userSSHDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".ssh")
+}
+
+// expandIncludeArg resolves one Include argument to concrete paths: "~" and
+// "~/" refer to the home directory, and any other relative path is taken
+// relative to sshDir (see userSSHDir).
+func expandIncludeArg(arg, sshDir string) []string {
 	if arg == "" {
 		return nil
 	}
-	if strings.HasPrefix(arg, "~") {
-		if home, err := os.UserHomeDir(); err == nil {
-			arg = filepath.Join(home, strings.TrimPrefix(arg, "~"))
+	if arg == "~" || strings.HasPrefix(arg, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return nil // ssh cannot resolve it either
 		}
+		arg = filepath.Join(home, arg[1:])
 	}
 	if !filepath.IsAbs(arg) {
-		arg = filepath.Join(dir, arg)
+		if sshDir == "" {
+			return nil
+		}
+		arg = filepath.Join(sshDir, arg)
 	}
 	matches, err := filepath.Glob(arg)
 	if err != nil || len(matches) == 0 {
