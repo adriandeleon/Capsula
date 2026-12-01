@@ -899,3 +899,72 @@ func TestRejectsValuesSshWouldReadDifferently(t *testing.T) {
 		t.Errorf("want the value written trimmed, got:\n%s", set.Files[0].Bytes())
 	}
 }
+
+// TestCRLFFilesAreEditable is a regression test for CRLF files being read-only.
+// ssh_config emitted an extra node for every CRLF line ending, so nodes and
+// lines never lined up and checkAlignment refused every edit.
+func TestCRLFFilesAreEditable(t *testing.T) {
+	set := loadCopy(t, "crlf.conf")
+	f := set.Files[0]
+	if !f.Editable() {
+		t.Fatal("CRLF file should be editable")
+	}
+	b := findHost(t, set, "crlf")
+	if got := b.Get("User"); got != "win" {
+		t.Errorf("User = %q, want win", got)
+	}
+	params := MergeParams(b.Params(), map[string]string{"HostName": "new.example.com", "Port": "2222"}, []string{"HostName", "Port"})
+	if err := b.Update(b.Patterns, params); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if _, err := set.AddHost(f, []string{"third"}, []Param{{Key: "HostName", Value: "third.example.com"}}); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	want := "# written on Windows\r\n" +
+		"Host crlf\r\n" +
+		"  HostName new.example.com\r\n" +
+		"\t# keep this\r\n" +
+		"  User=win # tab-free\r\n" +
+		"\r\n" +
+		"  Port 2222\r\n" +
+		"Host second\r\n" +
+		"  HostName second.example.com\r\n" +
+		"\r\n" +
+		"Host third\r\n" +
+		"  HostName third.example.com\r\n"
+	if got := string(f.Bytes()); got != want {
+		t.Errorf("got:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+// TestUnusualLineShapesAreEditable pins the other ways a file used to turn
+// read-only: one CRLF line in an LF file, and a whitespace-only last line with
+// no newline, which ssh_config gave no node at all.
+func TestUnusualLineShapesAreEditable(t *testing.T) {
+	for _, in := range []string{
+		"Host a\n  User u\r\n",
+		"Host a\n  User u\n   ",
+		"Host a\n  User u\n\r\n",
+		"Host a\r\n  User u",
+	} {
+		path := filepath.Join(t.TempDir(), "config")
+		if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		set, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !set.Files[0].Editable() {
+			t.Errorf("%q should be editable", in)
+			continue
+		}
+		if got := string(set.Files[0].Bytes()); got != in {
+			t.Errorf("round trip %q: got %q", in, got)
+		}
+		b := findHost(t, set, "a")
+		if err := b.Update(b.Patterns, append(b.Params(), Param{Key: "Port", Value: "22"})); err != nil {
+			t.Errorf("%q: update: %v", in, err)
+		}
+	}
+}

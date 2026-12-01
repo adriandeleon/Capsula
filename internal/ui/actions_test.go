@@ -30,7 +30,14 @@ Host app
 
 func newCrudModel(t *testing.T) (Model, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "config")
+	// t.TempDir is created 0777 minus the umask, so under umask 002 it is
+	// group-writable and the permission audit rightly warns about it. Tests
+	// that expect a clean audit need a directory ssh would accept.
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config")
 	if err := os.WriteFile(path, []byte(crudFixture), 0o600); err != nil {
 		t.Fatal(err)
 	}
