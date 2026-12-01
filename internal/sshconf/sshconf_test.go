@@ -1029,13 +1029,18 @@ func TestNewKeywordsGoAfterTheLastKeyword(t *testing.T) {
 
 // TestPreambleKeywordGoesAfterItsComments covers the block with no header: a
 // new default goes after the preamble's last non-blank line, ahead of the
-// blank lines before the first Host. When that line is an unterminated
+// blank lines before the first Host, and flush left unless the preamble's own
+// keywords are indented. When that line is an unterminated
 // comment at the end of the file, it must be terminated first, or the keyword
 // silently becomes part of the comment.
 func TestPreambleKeywordGoesAfterItsComments(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"# defaults\n\nHost a\n  User a\n", "# defaults\n  User me\n\nHost a\n  User a\n"},
-		{"# only a comment", "# only a comment\n  User me\n"},
+		{"# defaults\n\nHost a\n  User a\n", "# defaults\nUser me\n\nHost a\n  User a\n"},
+		{"# only a comment", "# only a comment\nUser me\n"},
+		// Existing flush-left defaults: "" is their indent, not "unknown".
+		{"Port 22\n\nHost a\n  User a\n", "Port 22\nUser me\n\nHost a\n  User a\n"},
+		// Indented defaults keep their own style.
+		{"\tPort 22\nHost a\n  User a\n", "\tPort 22\n\tUser me\nHost a\n  User a\n"},
 	}
 	for _, tc := range cases {
 		path := filepath.Join(t.TempDir(), "config")

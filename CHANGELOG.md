@@ -41,6 +41,10 @@ All notable changes to Capsula are recorded here. The format follows
   It used to land at the very end of the block, below the blank line and any
   comment introducing the next host, where it read as belonging to the wrong
   host. ssh read it correctly either way.
+- A keyword added to the defaults at the top of the file is written flush
+  left, as top-level defaults usually are, or with the indentation of the
+  defaults already there. It used to take the indentation of the host blocks,
+  even when the existing defaults were flush left.
 
 ### Infrastructure
 
