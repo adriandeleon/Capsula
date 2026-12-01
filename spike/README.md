@@ -2,23 +2,25 @@
 
 Throwaway code for [the evaluation](../docs/java-rewrite-evaluation.md).
 Step 1: can a Java 25 `sshconf` match the Go one byte for byte? Step 2: a TUI
-skeleton on TamboUI. Not part of the product. Delete this directory when the
+skeleton on TamboUI. Step 3: hand the terminal to ssh and get it back. Not part of the product. Delete this directory when the
 decision is made.
 
 ```
-spike/java       Java 25 port of internal/sshconf + DiffDump, and the step-2
+spike/java       Java 25 port of internal/sshconf + DiffDump, and the
                  TUI in ui/ (Maven, JUnit 6, TamboUI 0.7.0)
 spike/godump     Go side of the differential test (imports internal/sshconf)
 spike/difftest   generator, comparator, runner, ssh -G referee
+spike/ptytest    step 3: drives the TUI and ssh under a pseudo-terminal
 ```
 
 ## Run
 
 ```sh
-cd spike/java && mvn -o test          # 42 tests: 35 sshconf (every Go test, ported, + 6) and 7 ui
+cd spike/java && mvn -o test          # 49 tests: 35 sshconf (every Go test, ported, + 6), 7 ui, 7 handoff
 spike/difftest/run.sh 300 1           # ugly inputs (CRLF, '#' in values, Include comments)
 MODE=clean spike/difftest/run.sh 1000 11   # avoids inputs that used to diverge
 spike/difftest/sshcheck.sh <out>/gen/*     # which output does ssh -G accept?
+spike/ptytest/run.sh                  # ssh handoff in a real pty (Linux, needs python3)
 ```
 
 `run.sh` prints a tally of difference categories and keeps every differing
@@ -33,8 +35,11 @@ Run the TUI against a config (nothing is written until you press `s`):
 cd spike/java
 mvn -o -q dependency:build-classpath -Dmdep.outputFile=/tmp/cp.txt
 java --enable-native-access=ALL-UNNAMED -cp "target/classes:$(cat /tmp/cp.txt)" \
-  io.github.adriandeleon.capsula.ui.Main path/to/config
+  io.github.adriandeleon.capsula.ui.Main [--ssh BIN] path/to/config
 ```
+
+Enter on a host runs `ssh` (or `--ssh BIN`) with the terminal handed over,
+and the list comes back when it exits.
 
 ## Design differences from the Go version
 
