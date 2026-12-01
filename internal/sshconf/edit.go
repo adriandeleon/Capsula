@@ -214,7 +214,10 @@ func (b *Block) render(patterns []string, params []Param) string {
 	// block has no keyword lines.
 	var body []string
 	at := -1
-	indent := ""
+	// indent is taken from the block's first keyword line. haveIndent is kept
+	// apart because "" is a real indent: preamble keywords are usually
+	// written flush left.
+	indent, haveIndent := "", false
 	for i, n := range b.host.Nodes {
 		line := ""
 		if offset+i < len(raw) {
@@ -237,8 +240,8 @@ func (b *Block) render(patterns []string, params []Param) string {
 			continue
 		}
 		at = len(body) // after this line, or where it was if it is removed
-		if indent == "" {
-			indent = indentOf(line)
+		if !haveIndent {
+			indent, haveIndent = indentOf(line), true
 		}
 		p, ok := take(key)
 		if !ok {
@@ -272,7 +275,9 @@ func (b *Block) render(patterns []string, params []Param) string {
 			}
 		}
 	}
-	if indent == "" {
+	if !haveIndent && b.Kind != KindGlobal {
+		// A Host block with no keywords yet follows the file's house style.
+		// The preamble stays flush left, as top-level defaults are written.
 		indent = inferIndent(b.File)
 	}
 	var added []string
