@@ -1,0 +1,21 @@
+# Spike step 4: a .deb from the native binary, built with standalone nfpm.
+# (goreleaser's builder for prebuilt binaries is a Pro feature.)
+# ARCH (amd64, arm64) and VERSION come from the environment.
+name: capsula-spike
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: utils
+maintainer: Capsula spike <noreply@example.invalid>
+description: Java spike of Capsula, a terminal UI for ~/.ssh/config. Not for release.
+license: MIT
+# Unlike the Go build, the native image links glibc and zlib dynamically, so
+# the package has to say so.
+depends:
+  - libc6
+  - zlib1g
+contents:
+  - src: spike/java/target/capsula
+    dst: /usr/bin/capsula-spike
+    file_info:
+      mode: 0755

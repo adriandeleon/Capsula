@@ -1,6 +1,7 @@
 """Spike step 3: drives the TUI in a real pty and hands the terminal to ssh.
 
-usage: drive.py SCENARIO CLASSPATH OUTDIR
+usage: drive.py SCENARIO COMMAND OUTDIR
+  COMMAND is how to start capsula, as a shell string: a native binary, or java -cp ... Main
   fake              stand-in ssh: terminal mode, keystrokes, resize, exit status
   fake-ctrlc        Ctrl-C while the stand-in runs, then connect again
   real-unreachable  real ssh to an unresolvable host (exit 255)
@@ -10,15 +11,15 @@ Run through run.sh. Writes SCENARIO.log, .screen and .plain to OUTDIR.
 import os, pty, sys, time, select, fcntl, termios, struct, signal, re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-scenario, CP, SP = sys.argv[1], sys.argv[2], sys.argv[3]
+scenario, CMD, SP = sys.argv[1], sys.argv[2], sys.argv[3]
 log = os.path.join(SP, f"{scenario}.log")
 open(log, "w").close()
 ssh = {"real-unreachable": "ssh", "real-ctrlc": "ssh"}.get(scenario, os.path.join(HERE, "fakessh"))
 conf = os.path.join(HERE, "real.conf" if scenario.startswith("real") else "fake.conf")
 
-java = f"java --enable-native-access=ALL-UNNAMED -cp {CP} io.github.adriandeleon.capsula.ui.Main --ssh {ssh} {conf}"
+app = f"{CMD} --ssh {ssh} --config {conf}"
 # The shell records the terminal settings before and after, to prove they are restored.
-shell = f"stty -g > {log}.before; {java}; echo \"exit: $?\" >> {log}; stty -g > {log}.after"
+shell = f"stty -g > {log}.before; {app}; echo \"exit: $?\" >> {log}; stty -g > {log}.after"
 
 def setsize(fd, rows, cols):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
@@ -51,6 +52,14 @@ def wait_for(pat, secs=15):
         if re.search(pat, plain(), re.S): return True
         if not pump(0.1): break
     return False
+
+def save():
+    # On failure too, so a broken run can be inspected.
+    open(os.path.join(SP, f"{scenario}.screen"), "wb").write(bytes(out))
+    open(os.path.join(SP, f"{scenario}.plain"), "wb").write(plain())
+
+import atexit
+atexit.register(save)
 
 def send(b, pause=0.4):
     os.write(fd, b); pump(pause)

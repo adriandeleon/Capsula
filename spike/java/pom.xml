@@ -5,7 +5,8 @@
   <modelVersion>4.0.0</modelVersion>
 
   <!-- Spike for docs/java-rewrite-evaluation.md. Step 1: byte-exact round
-       trip (sshconf). Step 2: TUI skeleton on TamboUI (ui). -->
+       trip (sshconf). Step 2: TUI skeleton on TamboUI (ui). Step 3: ssh
+       handoff. Step 4: picocli entry point and native image (-Pnative). -->
   <groupId>io.github.adriandeleon</groupId>
   <artifactId>capsula-spike</artifactId>
   <version>0.0.0-SNAPSHOT</version>
@@ -15,6 +16,8 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <junit.version>6.0.3</junit.version>
     <tamboui.version>0.7.0</tamboui.version>
+    <picocli.version>4.7.7</picocli.version>
+    <main.class>io.github.adriandeleon.capsula.ui.Main</main.class>
   </properties>
 
   <dependencyManagement>
@@ -43,6 +46,11 @@
       <artifactId>tamboui-panama-backend</artifactId>
     </dependency>
     <dependency>
+      <groupId>info.picocli</groupId>
+      <artifactId>picocli</artifactId>
+      <version>${picocli.version}</version>
+    </dependency>
+    <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
       <version>${junit.version}</version>
@@ -57,11 +65,38 @@
         <artifactId>maven-compiler-plugin</artifactId>
         <version>3.14.0</version>
         <configuration>
+          <!-- picocli-codegen writes reflect-config.json for the commands
+               into META-INF/native-image, so native-image needs no hand
+               written configuration for them. -->
+          <annotationProcessorPaths>
+            <path>
+              <groupId>info.picocli</groupId>
+              <artifactId>picocli-codegen</artifactId>
+              <version>${picocli.version}</version>
+            </path>
+          </annotationProcessorPaths>
           <compilerArgs>
-            <arg>-Xlint:all</arg>
+            <!-- picocli-codegen generates config without "claiming" the
+                 annotations, which -Xlint:processing reports. -->
+            <arg>-Xlint:all,-processing</arg>
             <arg>-Werror</arg>
+            <arg>-Aproject=${project.groupId}/${project.artifactId}</arg>
           </compilerArgs>
         </configuration>
+        <executions>
+          <!-- Tests have no picocli annotations, so the processor would not
+               run and javac would warn that -Aproject went unused. -->
+          <execution>
+            <id>default-testCompile</id>
+            <configuration>
+              <proc>none</proc>
+              <compilerArgs>
+                <arg>-Xlint:all</arg>
+                <arg>-Werror</arg>
+              </compilerArgs>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -70,4 +105,50 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!-- mvn -Pnative package: target/capsula, a native executable. Needs a
+         GraalVM JDK 25 as JAVA_HOME. -->
+    <profile>
+      <id>native</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.graalvm.buildtools</groupId>
+            <artifactId>native-maven-plugin</artifactId>
+            <version>1.1.20</version>
+            <extensions>true</extensions>
+            <executions>
+              <execution>
+                <id>build-native</id>
+                <goals>
+                  <goal>compile-no-fork</goal>
+                </goals>
+                <phase>package</phase>
+              </execution>
+            </executions>
+            <configuration>
+              <imageName>capsula</imageName>
+              <mainClass>${main.class}</mainClass>
+              <buildArgs>
+                <buildArg>--no-fallback</buildArg>
+                <!-- TamboUI's terminal backend calls libc through the FFM API. -->
+                <buildArg>--enable-native-access=ALL-UNNAMED</buildArg>
+                <!-- TamboUI's Unix terminal closes an Arena.ofShared() when the
+                     runner closes, which a native image refuses at run time
+                     without this ("Support for Arena.ofShared is not active").
+                     Capsula closes a runner on every ssh handoff. -->
+                <buildArg>-H:+UnlockExperimentalVMOptions</buildArg>
+                <buildArg>-H:+SharedArenaSupport</buildArg>
+                <buildArg>-H:-UnlockExperimentalVMOptions</buildArg>
+                <!-- Portable across x86-64 CPUs rather than tuned to the
+                     build machine's. Ignored on arm64. -->
+                <buildArg>-march=compatibility</buildArg>
+              </buildArgs>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
