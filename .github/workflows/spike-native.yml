@@ -70,13 +70,15 @@ jobs:
           SCENARIOS: fake fake-ctrlc real-unreachable
         run: spike/ptytest/run.sh
 
+      # Printed to the log as well as the summary: the log is what gh and
+      # the API can read back.
       - name: Measure
         run: |
           {
             echo "| target | size | native build | dynamic libraries | --version |"
             echo "|---|---|---|---|---|"
             spike/native/measure.sh spike/java/target/capsula "${{ matrix.target }}" "$BUILD_SECONDS"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           file spike/java/target/capsula
 
       - name: Package .deb
@@ -91,7 +93,7 @@ jobs:
           dpkg-deb --info "$deb"
           sudo dpkg -i "$deb"
           capsula-spike --version
-          echo "deb: $deb, $(wc -c < "$deb") bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo "deb: $deb, $(wc -c < "$deb") bytes" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
