@@ -123,6 +123,11 @@ public final class Block {
 
         boolean[] used = new boolean[params.size()];
         String indent = "";
+        // New keywords go after the last keyword line, not at the very end of
+        // the block, where they would follow the blank line and any comment
+        // introducing the next Host. Same rule as the Go version.
+        List<String> body = new ArrayList<>();
+        int at = -1;
         for (int i = offset; i < raw.size(); i++) {
             String rawLine = raw.get(i);
             Line l = Line.lex(rawLine);
@@ -132,13 +137,15 @@ public final class Block {
                 // MergeParams passes through; otherwise that param would be
                 // appended below as a duplicate Include line.
                 take(params, used, "Include");
-                emit(sb, rawLine, eol);
+                body.add(rawLine);
+                at = body.size();
                 continue;
             }
             if (l.type() != Line.Type.KV) {
-                emit(sb, rawLine, eol); // blank or comment
+                body.add(rawLine); // blank or comment
                 continue;
             }
+            at = body.size(); // after this line, or where it was if removed
             if (indent.isEmpty()) indent = l.indent();
             int j = take(params, used, Text.decode(l.key()));
             if (j < 0) continue; // keyword removed
@@ -147,14 +154,30 @@ public final class Block {
             // holding malformed UTF-8 decodes to U+FFFD, and re-encoding that
             // would make an untouched line look changed and rewrite it lossily.
             if (p.equals(decoded(l))) {
-                emit(sb, rawLine, eol);
-                continue;
+                body.add(rawLine);
+            } else {
+                String end = ConfFile.lineEnd(rawLine);
+                body.add(paramLine(l.indent(), p, end.isEmpty() ? eol : end));
             }
-            String end = ConfFile.lineEnd(rawLine);
-            emit(sb, paramLine(l.indent(), p, end.isEmpty() ? eol : end), eol);
+            at = body.size();
+        }
+        if (at < 0) {
+            // No keyword lines: straight after a Host header; in the preamble,
+            // after its last non-blank line.
+            at = 0;
+            if (kind == Kind.GLOBAL) {
+                for (int k = body.size(); k > 0; k--) {
+                    if (!body.get(k - 1).isBlank()) {
+                        at = k;
+                        break;
+                    }
+                }
+            }
         }
         if (indent.isEmpty()) indent = file.inferIndent();
+        for (String line : body.subList(0, at)) emit(sb, line, eol);
         for (int j = 0; j < params.size(); j++) if (!used[j]) emit(sb, paramLine(indent, params.get(j), eol), eol);
+        for (String line : body.subList(at, body.size())) emit(sb, line, eol);
 
         String out = sb.toString();
         if (!out.isEmpty() && !out.endsWith("\n")) out += eol;
@@ -165,7 +188,7 @@ public final class Block {
      * Appends a line, first terminating the previous one if it had no newline.
      * Without this, a keyword added to the last block of a file that does not
      * end in a newline is welded onto the last line, and ssh then rejects the
-     * whole file. The Go version has exactly this bug in Block.render.
+     * whole file. The Go version had the same bug in Block.render.
      */
     private static void emit(StringBuilder sb, String line, String eol) {
         if (!sb.isEmpty() && sb.charAt(sb.length() - 1) != '\n') sb.append(eol);

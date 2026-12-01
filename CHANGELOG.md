@@ -37,6 +37,10 @@ All notable changes to Capsula are recorded here. The format follows
   last line of only spaces with no newline, used to make the whole file
   read-only. Edits keep each line's own ending, and new lines use the file's
   dominant one.
+- A keyword added to a host now goes after that host's last keyword line.
+  It used to land at the very end of the block, below the blank line and any
+  comment introducing the next host, where it read as belonging to the wrong
+  host. ssh read it correctly either way.
 
 ### Infrastructure
 

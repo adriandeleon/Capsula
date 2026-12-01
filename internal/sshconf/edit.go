@@ -104,7 +104,8 @@ func (s *Set) AddHost(f *File, patterns []string, params []Param) (*Block, error
 // Comment lines, blank lines and Include directives inside the block keep their
 // original positions and text. A keyword present in params keeps its position;
 // one absent from params is removed; one params has but the block did not is
-// appended at the end of the block.
+// inserted after the block's last keyword line, ahead of trailing blank lines
+// and comments (see render).
 func (b *Block) Update(patterns []string, params []Param) error {
 	if b.Kind == KindMatch {
 		return fmt.Errorf("%w: Match blocks are conditional and are not rewritten", ErrReadOnly)
@@ -205,6 +206,14 @@ func (b *Block) render(patterns []string, params []Param) string {
 		return Param{}, false
 	}
 
+	// Body lines are collected first so that new keywords can be inserted
+	// after the last keyword line rather than at the very end of the block.
+	// A block usually ends in a blank line, often followed by a comment about
+	// the next Host; a keyword appended after those reads as belonging to
+	// the wrong block. at is the insertion point within body, or -1 if the
+	// block has no keyword lines.
+	var body []string
+	at := -1
 	indent := ""
 	for i, n := range b.host.Nodes {
 		line := ""
@@ -217,15 +226,17 @@ func (b *Block) render(patterns []string, params []Param) string {
 			// param is appended below as a second copy of the directive, and
 			// every further edit adds another.
 			take("Include")
-			emit(line)
+			body = append(body, line)
+			at = len(body)
 			continue
 		}
 		key, value, comment, isKV := keyword(n)
 		if !isKV {
 			// Blank line or comment: never rewritten.
-			emit(line)
+			body = append(body, line)
 			continue
 		}
+		at = len(body) // after this line, or where it was if it is removed
 		if indent == "" {
 			indent = indentOf(line)
 		}
@@ -234,24 +245,50 @@ func (b *Block) render(patterns []string, params []Param) string {
 			continue // keyword removed
 		}
 		if p.Value == value && p.Comment == comment && p.Key == key {
-			emit(line) // unchanged: keep the original spacing verbatim
+			body = append(body, line) // unchanged: keep the original spacing verbatim
+			at = len(body)
 			continue
 		}
 		end := lineEnd(line)
 		if end == "" {
 			end = eol
 		}
-		emit(paramLine(indentOf(line), p, end))
+		body = append(body, paramLine(indentOf(line), p, end))
+		at = len(body)
 	}
 
+	if at < 0 {
+		// No keyword lines. A Host block takes them straight after its header,
+		// ahead of any comments that may describe the next block. The preamble
+		// has no header; there they go after its last non-blank line, ahead of
+		// the blank lines that separate it from the first Host.
+		at = 0
+		if b.Kind == KindGlobal {
+			for k := len(body); k > 0; k-- {
+				if strings.TrimSpace(body[k-1]) != "" {
+					at = k
+					break
+				}
+			}
+		}
+	}
 	if indent == "" {
 		indent = inferIndent(b.File)
 	}
+	var added []string
 	for i, p := range params {
-		if used[i] {
-			continue
+		if !used[i] {
+			added = append(added, paramLine(indent, p, eol))
 		}
-		emit(paramLine(indent, p, eol))
+	}
+	for _, l := range body[:at] {
+		emit(l)
+	}
+	for _, l := range added {
+		emit(l)
+	}
+	for _, l := range body[at:] {
+		emit(l)
 	}
 
 	out := sb.String()
