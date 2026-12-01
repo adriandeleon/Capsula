@@ -50,5 +50,11 @@ jobs:
       - name: go test
         run: go test -race ./...
 
+      # The pty handoff test skips its resize-during-ssh step under -race,
+      # because of a data race inside Bubble Tea (see cmd/capsula/handoff_test.go).
+      # This run covers it.
+      - name: go test (ssh handoff, without -race)
+        run: go test -count=1 ./cmd/capsula
+
       - name: build
         run: go build ./...
