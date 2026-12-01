@@ -525,7 +525,7 @@ func TestUpdateLastBlockOfFileWithNoTrailingNewline(t *testing.T) {
 		{
 			"comment last",
 			"Host no-newline\n  HostName end.example.com\n  # trailing note",
-			"Host no-newline\n  HostName end.example.com\n  User me\n  # trailing note\n",
+			"Host no-newline\n  HostName end.example.com\n  User me\n  # trailing note",
 		},
 		{
 			"header only",
@@ -552,6 +552,43 @@ func TestUpdateLastBlockOfFileWithNoTrailingNewline(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestEditKeepsAMissingFinalNewline: changing a line above the file's
+// unterminated last line used to add the newline that file never had. The
+// user asked to change one value; the last line is not theirs to lose or gain.
+func TestEditKeepsAMissingFinalNewline(t *testing.T) {
+	in := "Host a\n  User old\n  # keep this\n  Port 2222"
+	path := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := findHost(t, set, "a")
+	params := b.Params()
+	for i := range params {
+		if params[i].Key == "User" {
+			params[i].Value = "new"
+		}
+	}
+	if err := b.Update(b.Patterns, params); err != nil {
+		t.Fatal(err)
+	}
+	want := "Host a\n  User new\n  # keep this\n  Port 2222"
+	if got := string(set.Files[0].Bytes()); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	// And the next edit still lines up with what was written.
+	b = findHost(t, set, "a")
+	if err := b.Update(b.Patterns, append(b.Params(), Param{Key: "HostName", Value: "h"})); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(set.Files[0].Bytes()); !strings.HasPrefix(got, "Host a\n  User new\n") || !strings.Contains(got, "  Port 2222\n") || !strings.Contains(got, "HostName h") {
+		t.Errorf("second edit: %q", got)
 	}
 }
 

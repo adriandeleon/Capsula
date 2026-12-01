@@ -196,8 +196,11 @@ Connecting is the exception, because it hands the terminal to `ssh`, which no
 in-process test can see. `cmd/capsula/handoff_test.go` runs Capsula in a real
 pseudo-terminal, with a stand-in for ssh. It checks the terminal mode ssh
 gets, that keystrokes reach it, a resize during ssh, Ctrl-C while ssh is
-connecting, and that the terminal is restored. It takes well under a second
-(`-short` skips it).
+connecting, and that the terminal is restored. `cmd/capsula/editing_test.go`
+does the same for editing: it edits, adds and deletes hosts with real
+keypresses, saves, and compares the file on disk byte for byte, with real
+`ssh -G` judging the added host. Both take well under a second (`-short`
+skips them).
 
 ## Layout
 
@@ -224,10 +227,9 @@ awkward terminal sizes — be tested in-process without a TTY and without spawni
 - Editing the global defaults block and `Match` blocks.
 - Reordering hosts, which matters because order changes meaning.
 
-The interactive path is only partly verified. Handing the terminal to `ssh`
-and back is tested in a pseudo-terminal (above), but nothing tests a live ssh
-session against a real server, or the editing flows driven by real
-keypresses.
+The interactive path is only partly verified. Connecting and editing are
+tested with real keypresses in a pseudo-terminal (above), but nothing tests a
+live ssh session against a real server.
 
 ## License
 

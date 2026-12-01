@@ -140,6 +140,14 @@ taken before capsula starts. Stress it with busy CPUs (`yes >/dev/null` per
 core, `-count=25`) after touching it. → `TestHandoffGivesSshTheTerminalAndTakesItBack`,
 `TestCtrlCDuringSshKillsOnlySsh`
 
+**Driving the form through the pty needs one step per key.** Bubble Tea v1
+reads several printable keys arriving together as one key (`"jje"` matches
+no binding), and huh moves between fields by command, so a key sent before
+the move is drawn lands in the field being left. `cmd/capsula/editing_test.go`
+uses `step(keys, want)`: send, then wait for `want` (the focused field's
+`┃ Title`, a status line) to be drawn once more than before.
+→ `TestEditThroughTheTerminal`, `TestAddThenDeleteThroughTheTerminal`
+
 ## Conventions
 
 - **All I/O lives in a `tea.Cmd`. `Update` stays a pure function of
