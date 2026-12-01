@@ -281,8 +281,14 @@ class SshConfTest {
         List<Param> ps = new ArrayList<>(b.params());
         ps.add(new Param("Port", "22"));
         b.update(b.patterns(), ps);
-        byte[] out = set.files().getFirst().bytes();
-        assertArrayEquals(raw, java.util.Arrays.copyOf(out, raw.length));
+        // The new keyword goes after the last keyword line, ahead of the
+        // trailing comment; every original byte is otherwise untouched.
+        byte[] port = "  Port 22\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] want = new byte[raw.length + port.length];
+        System.arraycopy(raw, 0, want, 0, 17);
+        System.arraycopy(port, 0, want, 17, port.length);
+        System.arraycopy(raw, 17, want, 17 + port.length, raw.length - 17);
+        assertArrayEquals(want, set.files().getFirst().bytes());
     }
 
     @Test

@@ -525,7 +525,7 @@ func TestUpdateLastBlockOfFileWithNoTrailingNewline(t *testing.T) {
 		{
 			"comment last",
 			"Host no-newline\n  HostName end.example.com\n  # trailing note",
-			"Host no-newline\n  HostName end.example.com\n  # trailing note\n  User me\n",
+			"Host no-newline\n  HostName end.example.com\n  User me\n  # trailing note\n",
 		},
 		{
 			"header only",
@@ -925,8 +925,8 @@ func TestCRLFFilesAreEditable(t *testing.T) {
 		"  HostName new.example.com\r\n" +
 		"\t# keep this\r\n" +
 		"  User=win # tab-free\r\n" +
-		"\r\n" +
 		"  Port 2222\r\n" +
+		"\r\n" +
 		"Host second\r\n" +
 		"  HostName second.example.com\r\n" +
 		"\r\n" +
@@ -965,6 +965,101 @@ func TestUnusualLineShapesAreEditable(t *testing.T) {
 		b := findHost(t, set, "a")
 		if err := b.Update(b.Patterns, append(b.Params(), Param{Key: "Port", Value: "22"})); err != nil {
 			t.Errorf("%q: update: %v", in, err)
+		}
+	}
+}
+
+// TestNewKeywordsGoAfterTheLastKeyword pins where a keyword the block did not
+// have is written. Appending at the very end of the block put it after the
+// blank line and any comment introducing the next Host, where it reads as
+// belonging to the wrong block.
+func TestNewKeywordsGoAfterTheLastKeyword(t *testing.T) {
+	cases := []struct{ name, in, alias, want string }{
+		{
+			"before the blank line and the next host's comment",
+			"Host a\n  HostName a.example.com\n\n# b is the database\nHost b\n  User b\n",
+			"a",
+			"Host a\n  HostName a.example.com\n  User me\n\n# b is the database\nHost b\n  User b\n",
+		},
+		{
+			"after an Include, ahead of a trailing comment",
+			"Host a\n  HostName a.example.com\n  Include extra.conf\n  # end of a\n",
+			"a",
+			"Host a\n  HostName a.example.com\n  Include extra.conf\n  User me\n  # end of a\n",
+		},
+		{
+			"straight after the header when the block has no keywords",
+			"Host a\n# b is the database\nHost b\n  User b\n",
+			"a",
+			"Host a\n  User me\n# b is the database\nHost b\n  User b\n",
+		},
+		{
+			"where a removed keyword was",
+			"Host a\n  HostName a.example.com\n  Port 22\n\nHost b\n",
+			"a",
+			"Host a\n  HostName a.example.com\n  User me\n\nHost b\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config")
+			if err := os.WriteFile(path, []byte(tc.in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			set, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := findHost(t, set, tc.alias)
+			var params []Param
+			for _, p := range b.Params() {
+				if p.Key != "Port" {
+					params = append(params, p)
+				}
+			}
+			if err := b.Update(b.Patterns, append(params, Param{Key: "User", Value: "me"})); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(set.Files[0].Bytes()); got != tc.want {
+				t.Errorf("got  %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestPreambleKeywordGoesAfterItsComments covers the block with no header: a
+// new default goes after the preamble's last non-blank line, ahead of the
+// blank lines before the first Host. When that line is an unterminated
+// comment at the end of the file, it must be terminated first, or the keyword
+// silently becomes part of the comment.
+func TestPreambleKeywordGoesAfterItsComments(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"# defaults\n\nHost a\n  User a\n", "# defaults\n  User me\n\nHost a\n  User a\n"},
+		{"# only a comment", "# only a comment\n  User me\n"},
+	}
+	for _, tc := range cases {
+		path := filepath.Join(t.TempDir(), "config")
+		if err := os.WriteFile(path, []byte(tc.in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		set, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var global *Block
+		for _, b := range set.Blocks() {
+			if b.Kind == KindGlobal {
+				global = b
+			}
+		}
+		if global == nil {
+			t.Fatalf("%q: no preamble block", tc.in)
+		}
+		if err := global.Update(nil, append(global.Params(), Param{Key: "User", Value: "me"})); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(set.Files[0].Bytes()); got != tc.want {
+			t.Errorf("got  %q\nwant %q", got, tc.want)
 		}
 	}
 }
