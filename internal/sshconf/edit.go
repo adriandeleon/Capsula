@@ -296,13 +296,12 @@ func (b *Block) render(patterns []string, params []Param) string {
 		emit(l)
 	}
 
-	out := sb.String()
-	// A block that ended at EOF without a newline must still terminate cleanly
-	// once something follows it.
-	if out != "" && !strings.HasSuffix(out, "\n") {
-		out += eol
-	}
-	return out
+	// No terminator is added at the end. Only a file's last line can lack
+	// one, and when that line comes out last here it is the original line,
+	// still last in the file: a newline there is a change nobody asked for.
+	// Anything placed after it was terminated by emit, and AddHost
+	// terminates the file before appending a block.
+	return sb.String()
 }
 
 func paramLine(indent string, p Param, eol string) string {

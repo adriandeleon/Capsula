@@ -8,6 +8,9 @@ All notable changes to Capsula are recorded here. The format follows
 
 ### Fixed
 
+- Editing the last host of a file that does not end with a newline no longer
+  adds one. Changing any value in that host used to change the file's last
+  line too.
 - Pressing Ctrl-C while ssh is connecting (or at a password prompt) stops
   only ssh. About one time in three under load, it quit Capsula as well:
   Bubble Tea ignores signals while ssh runs, but checks that when it gets to
@@ -69,6 +72,9 @@ All notable changes to Capsula are recorded here. The format follows
   must be exactly as they were when Capsula quits. Doing this found a data
   race inside Bubble Tea v1.3.10 when the terminal is resized and ssh then
   exits; it looks harmless in practice, and is documented in the test.
+- Editing, adding and deleting a host are tested the same way: real
+  keypresses into the form, a save, and the file on disk compared byte for
+  byte. Quitting with unsaved changes must ask, and declining must keep them.
 
 ## [0.1.0] - 2026-08-13
 
