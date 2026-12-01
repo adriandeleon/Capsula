@@ -2,7 +2,7 @@
 
 Date: 2026-11-29 · Baseline: `master` at `050a8f3` (0.1.0)
 Updated: 2026-12-01, after the Go fixes the spike prompted (PRs #1–#7),
-and with spike steps 2 (TUI skeleton) and 3 (ssh handoff)
+and with spike steps 2 (TUI skeleton), 3 (ssh handoff) and 4 (native release)
 
 ## TL;DR
 
@@ -26,8 +26,20 @@ way. That took three days (2026-11-29 to 12-01), where this document first
 guessed 1–2 weeks. Go and the Java spike now agree on every generated case,
 so "a parser you own" is no longer a reason to rewrite. What remains is
 whether Java is the language you want to work in, and the three risks steps
-2–4 exist to test (UI, ssh handoff, native release). Steps 2 and 3 have since
-passed on Linux (results below); step 4, the native release, is untried.
+2–4 exist to test (UI, ssh handoff, native release).
+
+**Spike verdict, 2026-12-01: all four steps pass.** The UI, the ssh handoff
+and native binaries on all four targets work. Getting there took two
+native-only fixes for TamboUI and one experimental GraalVM option. The
+release story regresses exactly as the table below predicted:
+- binaries of about 23 MB against Go's 4.7 MB;
+- dynamic glibc and zlib on Linux;
+- builds of 2–5 minutes, one runner per target.
+
+There is also one new risk: **Oracle GraalVM's last JDK 25 build for macOS
+Intel is 25.0.1**. Nothing the spike found makes Java *better* for
+Capsula, so the recommendation stands: **keep Go, unless Java is itself the
+goal.**
 
 ## What exists today
 
@@ -133,7 +145,7 @@ Bubble Tea, bubbles/list, huh and lipgloss together provide:
 
 | library | status | Native Image | fit |
 |---|---|---|---|
-| **TamboUI** | new (Feb 2026, 0.x), Ratatui-inspired | ships reachability metadata; native demos | best fit; has a `tamboui-picocli` module; API still moving |
+| **TamboUI** | new (Feb 2026, 0.x), Ratatui-inspired | the backend ships reachability metadata; `tamboui-tui` does not (step 4) | best fit; has a `tamboui-picocli` module; API still moving |
 | JLine 3 | mature terminal layer | works; FFM/exec providers | low-level: you build the runtime and widgets yourself |
 | Lanterna 3 | mature, little activity | works with config | its own widget model, dated look; fights the Elm architecture |
 
@@ -162,12 +174,12 @@ return" hazard goes away with immutable records.
 | | Go today | Java 25 + Native Image |
 |---|---|---|
 | Cross-compile | 4 targets from one runner | **none**: one native runner per OS/arch (ubuntu x64, ubuntu arm64, macOS arm64, macOS Intel) |
-| Build time | seconds | ~1–3 min per target, 2–4 GB RAM |
-| Binary size | ~5–6 MB | ~10–25 MB (TamboUI demo ~10 MB) |
-| Startup | instant | instant (tens of ms), no difference users would notice |
-| Static linking | fully static, no libc constraint on .deb/.rpm | dynamic glibc by default; fully static needs `--static --libc=musl` (verify arm64 support) |
-| Packaging | goreleaser: archives, deb, rpm, brew cask | goreleaser `prebuilt` builder is a Pro feature; alternatives are JReleaser (brew, archives) + nfpm standalone (deb/rpm) |
-| Toolchain future | Go | **Oracle has detached GraalVM from the Java SE train** and points to Project Leyden for startup and footprint. GraalVM for JDK 25 is LTS (support listed to 2030+), and Mandrel and Liberica NIK continue, but the long-term path past 25 is less certain than Go's |
+| Build time | seconds | **measured (step 4): 2–5 min per target, 2.4–2.9 GB peak RSS** on GitHub's runners (30 s on a 24-core desktop) |
+| Binary size | ~5–6 MB (4.7 MB measured) | **measured: 22.7–24.1 MB** |
+| Startup | instant (1.4 ms) | instant: **measured 4 ms on Linux**, ~15 ms on macOS runners including process spawn |
+| Static linking | fully static, no libc constraint on .deb/.rpm | **measured: dynamic glibc and zlib on Linux**, so the .deb needs `Depends: libc6, zlib1g`. macOS links only system libraries. Fully static needs `--static --libc=musl` (untried) |
+| Packaging | goreleaser: archives, deb, rpm, brew cask | goreleaser `prebuilt` builder is a Pro feature; alternatives are JReleaser (brew, archives) + nfpm standalone (deb/rpm). **nfpm standalone built and installed a 10 MB .deb** (step 4) |
+| Toolchain future | Go | **Oracle has detached GraalVM from the Java SE train** and points to Project Leyden for startup and footprint. GraalVM for JDK 25 is LTS (support listed to 2030+), and Mandrel and Liberica NIK continue, but the long-term path past 25 is less certain than Go's. **macOS Intel already stopped at 25.0.1** (step 4) |
 
 Note: Leyden (AOT cache) speeds up JVM startup but **does not produce a
 standalone binary**. If Native Image's future worries you, the fallback is
@@ -311,7 +323,7 @@ Findings:
   has been called") unless the JVM gets
   `--enable-native-access=ALL-UNNAMED` (for a jar, the manifest's
   `Enable-Native-Access`). The backend ships Native Image reachability
-  metadata; untested here, since GraalVM is not installed.
+  metadata. (Step 4: the backend's metadata is not enough on its own.)
 - **A risk for step 3:** `TuiRunner` has no suspend/resume. Handing the
   terminal to ssh means driving the backend directly (leave raw mode and the
   alternate screen, run ssh, re-enter, redraw). That is exactly the part the
@@ -358,16 +370,85 @@ Findings:
   installed only around the child, fixes it. It must not be `SIG_IGN`,
   which ssh would inherit across exec. It goes through reflection, as
   TamboUI's own `SignalBridge` does, because a direct reference is a
-  proprietary-API warning that `-Werror` rejects. Whether Native Image
-  supports it is untested.
+  proprietary-API warning that `-Werror` rejects. (Step 4: it works in a
+  native image, because TamboUI's metadata already registers
+  `sun.misc.Signal`.)
 - **Once ssh is in raw mode, Ctrl-C goes to the remote side**, which is
   ssh's own behaviour. Not tested against a live server, since that needs
   credentials.
 - **Not covered:** Ctrl-Z and Ctrl-\ while ssh is connecting. SIGTSTP would
   stop the JVM too, and SIGQUIT makes HotSpot print a thread dump onto the
   terminal; both are expected, not observed. Also not covered: a live
-  interactive session, and macOS, where TamboUI's backend reads stdin
-  rather than `/dev/tty`.
+  interactive session. (Step 4 ran the stand-in and unreachable-host
+  scenarios on macOS too, where TamboUI's backend reads stdin rather than
+  `/dev/tty`; they pass.)
+
+## Spike results: step 4 (native release), 2026-12-01
+
+Code:
+- `Main` is now a picocli command, with `--config`, `--ssh`, `--version` and
+  a `list` subcommand that needs no terminal;
+- `mvn -Pnative package` builds the binary;
+- `.github/workflows/spike-native.yml` runs one job per target;
+- `spike/native` holds `measure.sh` and the nfpm config.
+
+**Step 4 passes on all four targets**, built with Oracle GraalVM 25.0.4
+(macOS Intel: 25.0.1). Each target's job:
+1. runs the 53 JVM tests;
+2. builds the native binary;
+3. checks that `list` prints the same as on the JVM;
+4. runs the pty handoff scenarios against the native binary;
+5. measures the binary;
+6. on Linux, packages the .deb, installs it, and runs it.
+
+| target (runner) | size | build (job step) | dynamic libraries | `--version` |
+|---|---|---|---|---|
+| linux-amd64 (ubuntu-24.04) | 23.6 MB | 131 s, 2.45 GB | glibc, libz | 3.9 ms |
+| linux-arm64 (ubuntu-24.04-arm) | 24.1 MB | 124 s, 2.60 GB | glibc, libz | 4.1 ms |
+| darwin-arm64 (macos-15) | 23.2 MB | 178 s, 2.38 GB | libSystem, Foundation, CoreFoundation, libobjc, libz (all system) | 14.5 ms |
+| darwin-amd64 (macos-15-intel) | 22.7 MB | 312 s, 2.87 GB | same as arm64 | 14.8 ms |
+| *Go, for comparison (local, release flags)* | *4.7 MB* | *seconds* | *none (static)* | *1.4 ms* |
+
+The .debs are about 10 MB each, with `Depends: libc6, zlib1g`. The pty
+scenarios on CI are `fake`, `fake-ctrlc` and `real-unreachable`.
+`real-ctrlc` (a blackhole address) is left out, because whether a runner's
+network drops or refuses it varies; it passes locally against the native
+binary. Startup on macOS was not measured for Go, so the ~15 ms there is
+not a like-for-like comparison.
+
+Findings:
+
+- **Two native-only failures in TamboUI 0.7.0, both invisible to every JVM
+  test:**
+  - **Missing resources.** `tamboui-tui` ships no reachability metadata,
+    so its key-binding `.properties` files were left out of the image.
+    `TuiRunner.create()` then failed with "Built-in bindings not found".
+    The spike now registers the files itself
+    (`META-INF/native-image/.../reachability-metadata.json`).
+  - **A shared arena.** Closing a runner closes an `Arena.ofShared()`,
+    which a native image refuses at run time unless it was built with
+    `-H:+SharedArenaSupport`, an *experimental* option. The ssh handoff
+    closes a runner on every connect, so without the option, connecting
+    crashed, not only quitting.
+
+  The lesson: a TamboUI app needs its native binary under the same pty
+  tests as the JVM build, in CI, on every target.
+- **macOS Intel is on borrowed time.** setup-graalvm warns that Oracle
+  GraalVM for JDK 25.0.1 is the last JDK 25 build for macOS Intel, so that
+  target gets no further GraalVM fixes. Go still cross-compiles it in
+  seconds. Liberica NIK may still build for it; that is unchecked.
+- **picocli was the easy part,** as predicted. `picocli-codegen` generates
+  the native config. The only friction was javac's `-Xlint:processing`
+  warning about annotations the processor writes config for but does not
+  "claim", which `-Werror` turns into a failure. It also emits a deprecated
+  `proxy-config.json`, which GraalVM warns about but still accepts.
+- **Not covered:**
+  - musl or fully static builds;
+  - signing and notarising the macOS binaries, which Homebrew users would
+    hit through Gatekeeper;
+  - an .rpm;
+  - Windows;
+  - running the binaries by hand on macOS.
 
 ## If you proceed: a one-week spike with exit criteria
 
@@ -387,6 +468,8 @@ Build the riskiest slices first, on **Linux and macOS, as native binaries**:
    above).
 4. **Release.** A GitHub Actions matrix producing all 4 native binaries plus
    a .deb, and the size and linkage of each (`ldd`, `otool -L`).
+   **Done, 2026-12-01; passes** on all four targets (results above), after
+   two TamboUI native-image fixes.
 
 Go ahead only if all four pass. If (2) or (3) needs significant work inside
 TamboUI, the estimate below grows.
@@ -404,8 +487,9 @@ TamboUI, the estimate below grows.
 
 The spike's ~850-line `sshconf` and 35 tests are a head start on the first
 row, and they mirror every Go fix so far. The rest of the estimate is
-unchanged. Steps 2 and 3 found no blocker, but they built a skeleton, not
-the full interface, and step 4 has not been tried.
+unchanged. Steps 2–4 found no blocker, but they built a skeleton, not the
+full interface. Step 4 also showed that every TamboUI feature needs a
+native-image test as well as a JVM test.
 
 ## Cheaper alternatives worth considering
 
