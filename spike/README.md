@@ -1,11 +1,13 @@
 # Java rewrite spike
 
-Throwaway code for step 1 of [the evaluation](../docs/java-rewrite-evaluation.md):
-can a Java 25 `sshconf` match the Go one byte for byte? Not part of the
-product. Delete this directory when the decision is made.
+Throwaway code for [the evaluation](../docs/java-rewrite-evaluation.md).
+Step 1: can a Java 25 `sshconf` match the Go one byte for byte? Step 2: a TUI
+skeleton on TamboUI. Not part of the product. Delete this directory when the
+decision is made.
 
 ```
-spike/java       Java 25 port of internal/sshconf + DiffDump (Maven, JUnit 6)
+spike/java       Java 25 port of internal/sshconf + DiffDump, and the step-2
+                 TUI in ui/ (Maven, JUnit 6, TamboUI 0.7.0)
 spike/godump     Go side of the differential test (imports internal/sshconf)
 spike/difftest   generator, comparator, runner, ssh -G referee
 ```
@@ -13,7 +15,7 @@ spike/difftest   generator, comparator, runner, ssh -G referee
 ## Run
 
 ```sh
-cd spike/java && mvn -o test          # 35 tests: every Go sshconf test, ported, + 6 new
+cd spike/java && mvn -o test          # 42 tests: 35 sshconf (every Go test, ported, + 6) and 7 ui
 spike/difftest/run.sh 300 1           # ugly inputs (CRLF, '#' in values, Include comments)
 MODE=clean spike/difftest/run.sh 1000 11   # avoids inputs that used to diverge
 spike/difftest/sshcheck.sh <out>/gen/*     # which output does ssh -G accept?
@@ -24,6 +26,15 @@ case (`config`, `script`, `go.json`, `java.json`) for inspection. Since the Go
 fixes (PRs #1–#7), every case agrees in both modes, so any difference now is
 a regression on one side. Behaviour changes made in Go should be mirrored
 here to keep it that way.
+
+Run the TUI against a config (nothing is written until you press `s`):
+
+```sh
+cd spike/java
+mvn -o -q dependency:build-classpath -Dmdep.outputFile=/tmp/cp.txt
+java --enable-native-access=ALL-UNNAMED -cp "target/classes:$(cat /tmp/cp.txt)" \
+  io.github.adriandeleon.capsula.ui.Main path/to/config
+```
 
 ## Design differences from the Go version
 
