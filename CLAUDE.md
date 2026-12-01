@@ -12,7 +12,8 @@ binary `capsula`.
   it away from your real files.
 - Build: `make build` ⇒ `./capsula`
 - Test: `make test`; `make race` (the probe package fans out a goroutine per
-  host); `make lint` = `gofmt -l .` + `go vet ./...`
+  host); `make lint` = `gofmt -l .` + `go vet ./...`. `cmd/capsula` drives the
+  real program in a pseudo-terminal (Linux and macOS); `-short` skips it.
 
 Run `make lint` and `make test` before proposing a change. Both are fast.
 
@@ -119,6 +120,16 @@ its help footer at natural width regardless of `SetSize`, which overflows the
 pane and wraps every row below it. Anything rendered must be truncated
 explicitly. → `TestFrameNeverExceedsTerminalWidth`, which covers list, confirm,
 form and empty modes.
+
+**The ssh handoff is only visible in a real terminal.** `tea.ExecProcess` has
+to give ssh a cooked terminal and its keystrokes, survive Ctrl-C while ssh
+connects, because Bubble Tea ignores signals during exec, and restore the
+terminal afterwards. `cmd/capsula/handoff_test.go` runs the test binary as
+capsula, through `TestMain`, in a pseudo-terminal, with a shell script as
+ssh. Under `-race` it skips the resize step, because Bubble Tea v1.3.10 races
+on `ttyOutput` between `checkResize` and `RestoreTerminal`. CI runs the
+package once more without `-race`. → `TestHandoffGivesSshTheTerminalAndTakesItBack`,
+`TestCtrlCDuringSshKillsOnlySsh`
 
 ## Conventions
 

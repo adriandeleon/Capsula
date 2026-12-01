@@ -192,6 +192,13 @@ miniature Bubble Tea runtime for the parts that are message-driven rather than
 synchronous; without it a form silently sits on its first field, which looks
 exactly like an application bug.
 
+Connecting is the exception, because it hands the terminal to `ssh`, which no
+in-process test can see. `cmd/capsula/handoff_test.go` runs Capsula in a real
+pseudo-terminal, with a stand-in for ssh. It checks the terminal mode ssh
+gets, that keystrokes reach it, a resize during ssh, Ctrl-C while ssh is
+connecting, and that the terminal is restored. It takes well under a second
+(`-short` skips it).
+
 ## Layout
 
 ```
@@ -217,9 +224,10 @@ awkward terminal sizes — be tested in-process without a TTY and without spawni
 - Editing the global defaults block and `Match` blocks.
 - Reordering hosts, which matters because order changes meaning.
 
-The interactive path is also under-verified. Everything is tested by rendering
-frames in-process, so real keypresses reaching the terminal, and `ssh` taking
-over the terminal and handing it back, have not been exercised by a test.
+The interactive path is only partly verified. Handing the terminal to `ssh`
+and back is tested in a pseudo-terminal (above), but nothing tests a live ssh
+session against a real server, or the editing flows driven by real
+keypresses.
 
 ## License
 

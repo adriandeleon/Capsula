@@ -56,6 +56,13 @@ All notable changes to Capsula are recorded here. The format follows
 - The test suite passes under any umask. Two interface tests failed under
   umask `002`, because their temporary directory came out group-writable and
   the permission audit rightly flagged it.
+- Connecting over ssh is now tested end to end in a real pseudo-terminal, on
+  Linux and macOS. The tests check that ssh gets a normal terminal and its
+  own keystrokes, and that a resize reaches ssh and then the redrawn list.
+  Ctrl-C while ssh is connecting must kill only ssh. The terminal settings
+  must be exactly as they were when Capsula quits. Doing this found a data
+  race inside Bubble Tea v1.3.10 when the terminal is resized and ssh then
+  exits; it looks harmless in practice, and is documented in the test.
 
 ## [0.1.0] - 2026-08-13
 
