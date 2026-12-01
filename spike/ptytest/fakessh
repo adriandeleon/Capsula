@@ -1,0 +1,15 @@
+#!/bin/bash
+# Stands in for ssh: reports what it was handed, then talks to the terminal.
+log=${FAKESSH_LOG:?}
+{
+  echo "args: $*"
+  echo "size: $(stty size)"
+  stty -a | tr ' ' '\n' | grep -E '^-?(icanon|isig|echo)$' | tr '\n' ' '; echo
+} >> "$log"
+trap 'echo "winch: $(stty size)" >> "$log"' WINCH
+printf 'FAKESSH READY\n'
+read -r line            # keystrokes must reach us, not TamboUI's reader
+echo "read: $line" >> "$log"
+read -r line
+echo "read2: $line" >> "$log"
+exit "${FAKESSH_EXIT:-0}"

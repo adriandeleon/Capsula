@@ -2,7 +2,7 @@
 
 Date: 2026-11-29 · Baseline: `master` at `050a8f3` (0.1.0)
 Updated: 2026-12-01, after the Go fixes the spike prompted (PRs #1–#7),
-and with spike step 2 (TUI skeleton)
+and with spike steps 2 (TUI skeleton) and 3 (ssh handoff)
 
 ## TL;DR
 
@@ -26,8 +26,8 @@ way. That took three days (2026-11-29 to 12-01), where this document first
 guessed 1–2 weeks. Go and the Java spike now agree on every generated case,
 so "a parser you own" is no longer a reason to rewrite. What remains is
 whether Java is the language you want to work in, and the three risks steps
-2–4 exist to test (UI, ssh handoff, native release), none of which has been
-tried yet.
+2–4 exist to test (UI, ssh handoff, native release). Steps 2 and 3 have since
+passed on Linux (results below); step 4, the native release, is untried.
 
 ## What exists today
 
@@ -150,6 +150,8 @@ building or verifying:
    and the alt screen, `ProcessBuilder.inheritIO()`, wait, re-enter, and handle
    SIGWINCH during and after. This is the part most likely to leave someone's
    shell broken, and the README already notes it as under-tested in Go.
+   Checked in step 3 (below): it works by closing the runner and starting a
+   new one, plus a SIGINT handler while ssh runs.
 
 The traps in CLAUDE.md carry over in a new form. `TestFrameNeverExceedsTerminalWidth`
 still matters, because Java widgets also overflow. The "call first, then
@@ -313,7 +315,59 @@ Findings:
 - **A risk for step 3:** `TuiRunner` has no suspend/resume. Handing the
   terminal to ssh means driving the backend directly (leave raw mode and the
   alternate screen, run ssh, re-enter, redraw). That is exactly the part the
-  evaluation flagged as most likely to leave a shell broken.
+  evaluation flagged as most likely to leave a shell broken. (Step 3 found a
+  simpler way: close the runner and start a new one.)
+
+## Spike results: step 3 (ssh handoff), 2026-12-01
+
+Code: `Main.loop` and `Main.runAttached`, and `App.requestConnect`; 7 tests in
+`HandoffTest`, plus `spike/ptytest`, which drives the real program under a
+pseudo-terminal. **Step 3 passes on Linux.** Not tried by hand, on macOS, or
+in a native image.
+
+**How.** `TuiRunner` has no suspend/resume, and its input thread reads the
+terminal for as long as the runner lives, so ssh cannot share the terminal
+with a live runner. Instead, Enter records a connect request and quits the
+runner. Closing a runner already restores the terminal completely: the
+original termios, the main screen, the cursor, and the previous SIGWINCH
+handler. ssh then runs with `ProcessBuilder.inheritIO()`. Afterwards a new
+runner starts over the same `App`, so the selection, filter and status
+survive, and the new runner reads the terminal size afresh. Nothing drives
+the backend by hand, so the step 2 risk was smaller than feared.
+
+Behaviour matches Go: a pattern or unsaved changes refuse to connect, `-F` is
+passed only for a non-default config, a non-zero exit is a status rather than
+an error, and `--ssh` picks the binary.
+
+| check (pty, OpenSSH 10.0) | result |
+|---|---|
+| ssh gets a sane terminal | ✅ a stand-in ssh sees `isig icanon echo` and 24×80 |
+| keystrokes reach ssh, not TamboUI | ✅ two lines typed into the stand-in arrive intact |
+| resize while ssh runs | ✅ the stand-in gets SIGWINCH and 30×100; the next runner draws at 100×30 (80×24 before) |
+| exit status shown | ✅ "ssh prod-db exited: status 3"; real ssh to an unresolvable host shows 255 |
+| Ctrl-C inside ssh | ✅ the stand-in, and real ssh connecting to a blackhole address: status 130, the UI comes back, and connecting again works |
+| terminal after quit | ✅ `stty -g` is identical before and after, in every run |
+
+Findings:
+
+- **The JVM needs a SIGINT handler while ssh runs.** Until ssh puts the
+  terminal in raw mode (while connecting, or at a password or host-key
+  prompt), Ctrl-C signals the whole foreground process group, the JVM
+  included. In a control run without the handler, the JVM exited with
+  status 130 and Capsula was gone. A no-op `sun.misc.Signal` handler,
+  installed only around the child, fixes it. It must not be `SIG_IGN`,
+  which ssh would inherit across exec. It goes through reflection, as
+  TamboUI's own `SignalBridge` does, because a direct reference is a
+  proprietary-API warning that `-Werror` rejects. Whether Native Image
+  supports it is untested.
+- **Once ssh is in raw mode, Ctrl-C goes to the remote side**, which is
+  ssh's own behaviour. Not tested against a live server, since that needs
+  credentials.
+- **Not covered:** Ctrl-Z and Ctrl-\ while ssh is connecting. SIGTSTP would
+  stop the JVM too, and SIGQUIT makes HotSpot print a thread dump onto the
+  terminal; both are expected, not observed. Also not covered: a live
+  interactive session, and macOS, where TamboUI's backend reads stdin
+  rather than `/dev/tty`.
 
 ## If you proceed: a one-week spike with exit criteria
 
@@ -329,6 +383,8 @@ Build the riskiest slices first, on **Linux and macOS, as native binaries**:
 3. **ssh handoff.** Press Enter, `ssh` takes over the terminal, exit, the UI
    comes back intact. Also cover Ctrl-C inside ssh and a resize while ssh is
    running.
+   **Done, 2026-12-01; passes** on Linux under a pseudo-terminal (results
+   above).
 4. **Release.** A GitHub Actions matrix producing all 4 native binaries plus
    a .deb, and the size and linkage of each (`ldd`, `otool -L`).
 
@@ -348,7 +404,8 @@ TamboUI, the estimate below grows.
 
 The spike's ~850-line `sshconf` and 35 tests are a head start on the first
 row, and they mirror every Go fix so far. The rest of the estimate is
-unchanged, because steps 2–4 have not been tried.
+unchanged. Steps 2 and 3 found no blocker, but they built a skeleton, not
+the full interface, and step 4 has not been tried.
 
 ## Cheaper alternatives worth considering
 

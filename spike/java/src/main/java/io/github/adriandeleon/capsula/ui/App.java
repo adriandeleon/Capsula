@@ -27,6 +27,7 @@ import io.github.adriandeleon.capsula.sshconf.Block;
 import io.github.adriandeleon.capsula.sshconf.ConfSet;
 import io.github.adriandeleon.capsula.sshconf.EditException;
 import io.github.adriandeleon.capsula.sshconf.Param;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -37,6 +38,11 @@ import java.util.Map;
 /**
  * Spike step 2: the TUI skeleton on TamboUI. A filterable host list, a detail
  * pane, one validated edit form, a status line and a help footer.
+ *
+ * <p>Step 3: Enter asks to connect. The app cannot run ssh itself, because
+ * TamboUI's input thread keeps reading the terminal; instead it records a
+ * {@link Connect} and quits the runner, and {@link Main} runs ssh and then
+ * starts a new runner over this same app (see {@link Main#loop}).
  *
  * <p>{@link #update(Event)} holds every decision and does no I/O except the
  * explicit save, so tests drive it with synthetic events and render into an
@@ -51,7 +57,13 @@ public final class App implements EventHandler, Renderer {
 
     enum Mode { LIST, FILTER, FORM }
 
+    /** A request to hand the terminal to ssh: the alias, and ssh's arguments. */
+    record Connect(String alias, List<String> args) {}
+
     private final ConfSet set;
+    /** The config given on the command line, or null for the default ~/.ssh/config. */
+    private final Path explicitConfig;
+    private Connect pending;
     private List<Block> visible = List.of();
     private final TextInputState filter = new TextInputState();
     private final ListState list = new ListState();
@@ -61,7 +73,13 @@ public final class App implements EventHandler, Renderer {
     private boolean statusIsError;
 
     public App(ConfSet set) {
+        this(set, null);
+    }
+
+    /** @param explicitConfig the -F path to pass ssh, or null for the default config */
+    public App(ConfSet set, Path explicitConfig) {
         this.set = set;
+        this.explicitConfig = explicitConfig;
         refilter();
     }
 
@@ -92,8 +110,56 @@ public final class App implements EventHandler, Renderer {
         else if (key.isKey(KeyCode.ESCAPE)) { filter.clear(); refilter(); }
         else if (key.isChar('e')) openForm();
         else if (key.isChar('s')) save();
-        else if (key.isKey(KeyCode.ENTER)) setStatus("connecting is spike step 3", false);
+        else if (key.isKey(KeyCode.ENTER)) return !requestConnect();
         return true;
+    }
+
+    /**
+     * Records a connect request, or explains why not. Returns true when the
+     * runner should stop so the terminal can be handed over. Mirrors the Go
+     * startConnect: patterns are not hosts, and unsaved edits are refused because
+     * ssh reads the file on disk, not what the screen shows.
+     */
+    private boolean requestConnect() {
+        var b = selected();
+        if (b == null) return false;
+        String alias = b.alias();
+        if (alias.isEmpty() || alias.chars().anyMatch(c -> c == '*' || c == '?' || c == '!')) {
+            setStatus("that is a pattern, not a host to connect to", true);
+            return false;
+        }
+        if (set.dirty()) {
+            setStatus("unsaved changes: press s to save, then Enter to connect", true);
+            return false;
+        }
+        pending = new Connect(alias, sshArgs(alias));
+        return true;
+    }
+
+    /** -F only for a non-default config, as in Go, so ssh's own search is unchanged. */
+    List<String> sshArgs(String alias) {
+        var args = new ArrayList<String>();
+        if (explicitConfig != null) { args.add("-F"); args.add(explicitConfig.toString()); }
+        args.add(alias);
+        return List.copyOf(args);
+    }
+
+    /** Returns and clears the pending connect request, if any. */
+    Connect takeConnect() {
+        var c = pending;
+        pending = null;
+        return c;
+    }
+
+    /**
+     * Reports how ssh ended. A non-zero exit is normal (the remote command
+     * failed, the user was disconnected), so it is a plain status, not an error;
+     * failing to start ssh at all is an error.
+     */
+    void connected(String alias, int exit, String startError) {
+        if (startError != null) setStatus("could not run ssh: " + startError, true);
+        else if (exit == 0) setStatus("ssh " + alias + " closed", false);
+        else setStatus("ssh " + alias + " exited: status " + exit, false);
     }
 
     private boolean updateFilter(KeyEvent key) {
