@@ -1,7 +1,8 @@
 # Evaluation: rewriting Capsula in Java 25 + picocli + GraalVM Native Image
 
 Date: 2026-11-29 · Baseline: `master` at `050a8f3` (0.1.0)
-Updated: 2026-12-01, after the Go fixes the spike prompted (PRs #1–#7)
+Updated: 2026-12-01, after the Go fixes the spike prompted (PRs #1–#7),
+and with spike step 2 (TUI skeleton)
 
 ## TL;DR
 
@@ -143,7 +144,8 @@ state, and a pattern-matching `switch` give you a pure
 building or verifying:
 
 1. **Widgets.** Fuzzy-filtered list and validated multi-field form, unless
-   TamboUI's current release covers them. Check at spike time.
+   TamboUI's current release covers them. Checked in step 2 (below): the list
+   has no filtering and there is no form widget, but both were small to build.
 2. **Terminal handoff to ssh** (the `ExecProcess` equivalent): leave raw mode
    and the alt screen, `ProcessBuilder.inheritIO()`, wait, re-enter, and handle
    SIGWINCH during and after. This is the part most likely to leave someone's
@@ -271,6 +273,48 @@ sides now follow the same rule.
 - Not covered yet: Native Image (no GraalVM installed here), and Include
   globbing beyond `*` and `?` (Go's `[^…]` and Java's `[!…]` differ).
 
+## Spike results: step 2 (TUI skeleton), 2026-12-01
+
+Code is in `spike/java/src/main/java/.../ui` (`App`, `Main`; ~390 lines) with
+7 tests in `AppTest`. **Step 2 passes**, with the caveats below.
+
+Built on **TamboUI 0.7.0** (released 2026-11-08): `tamboui-tui`,
+`tamboui-widgets` and `tamboui-panama-backend`, about 840 KB of jars with no
+third-party transitive dependencies.
+
+| exit criterion | result |
+|---|---|
+| list with filtering | ✅ `/` filters by alias, hostname or user. TamboUI's list has **no filtering**; the app filters its items (case-insensitive subsequence, ~10 lines). Unlike bubbles' fuzzy filter, matches are not ranked. |
+| one form with validation | ✅ HostName, User, Port, IdentityFile, ProxyJump; Tab/Shift-Tab/Enter; errors shown per field; focus jumps to the first bad one. There is **no form widget** (TamboUI has `FormState` and `Validators`, but no renderer), so rows of label + `TextInput` are laid out by hand. `TextEditing.handle(state, key, Character::isDigit)` makes a digits-only Port field in one line. Edits go through the spike's `Param.merge` and read-back check, so an edit ssh would read differently is refused and the form stays open. |
+| resize at awkward widths | ✅ every mode (list, filter, form with errors, no hosts) at 15 widths × 8 heights, from 0×0 to 200×24, with CJK and emoji aliases: no exceptions, no row wider than the terminal, footer cut with `...` rather than wrapped. |
+| frame-width test with no TTY | ✅ `Frame.forTesting(Buffer.empty(rect))` plus `KeyEvent.ofChar/ofKey`. Simpler than Go's `pump_test.go`: `update` is synchronous, so there are no command batches to feed back. |
+
+Findings:
+
+- **Overflow is impossible by construction.** Widgets render into a
+  fixed-size cell buffer, so the Bubble Tea trap behind
+  `TestFrameNeverExceedsTerminalWidth` cannot happen; the test that remains is
+  "renders at every size without throwing". `Overflow.ELLIPSIS` truncates
+  single lines.
+- **The model is mutable.** TamboUI's widget states (`ListState`,
+  `TextInputState`) are mutable objects, so the app is one mutable model
+  behind one `update(Event)` method rather than Go's pure
+  `Update(model, msg)`. It tests just as easily; it is not the
+  records-and-sealed-types design the section above imagined.
+- **Real terminal, once, scripted.** Run under a pseudo-terminal
+  (`script`), it draws the list, detail pane and footer, quits on `q`, and
+  restores the terminal (leaves the alternate screen, shows the cursor).
+  Not yet tried by hand, on macOS, or in a native image.
+- **Java 25 warns about the Panama backend** ("A restricted method …
+  has been called") unless the JVM gets
+  `--enable-native-access=ALL-UNNAMED` (for a jar, the manifest's
+  `Enable-Native-Access`). The backend ships Native Image reachability
+  metadata; untested here, since GraalVM is not installed.
+- **A risk for step 3:** `TuiRunner` has no suspend/resume. Handing the
+  terminal to ssh means driving the backend directly (leave raw mode and the
+  alternate screen, run ssh, re-enter, redraw). That is exactly the part the
+  evaluation flagged as most likely to leave a shell broken.
+
 ## If you proceed: a one-week spike with exit criteria
 
 Build the riskiest slices first, on **Linux and macOS, as native binaries**:
@@ -280,6 +324,8 @@ Build the riskiest slices first, on **Linux and macOS, as native binaries**:
    **Done, 2026-11-29; passes** (results above).
 2. **TUI skeleton.** TamboUI list with filtering, one form with validation, a
    resize at awkward widths, and a frame-width test with no TTY.
+   **Done, 2026-12-01; passes** (results above), with no fuzzy ranking and
+   one scripted terminal run.
 3. **ssh handoff.** Press Enter, `ssh` takes over the terminal, exit, the UI
    comes back intact. Also cover Ctrl-C inside ssh and a resize while ssh is
    running.
