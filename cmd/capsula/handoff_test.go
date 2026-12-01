@@ -78,14 +78,16 @@ const handoffConfig = `Host prod-db
 type session struct {
 	t      *testing.T
 	master int
-	slave  int
+	path   string       // the slave's
+	before unix.Termios // as the test set it up, before capsula started
 	cmd    *exec.Cmd
 	log    string
 	dir    string
 
-	mu   sync.Mutex
-	out  bytes.Buffer
-	done chan error
+	mu       sync.Mutex
+	out      bytes.Buffer
+	done     chan error
+	readDone chan struct{}
 }
 
 func startSession(t *testing.T, sshBin, config string) *session {
@@ -99,13 +101,19 @@ func startSession(t *testing.T, sshBin, config string) *session {
 	if err := os.WriteFile(conf, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	master, slave, err := openPTY()
+	master, slave, path, err := openPTY()
 	if err != nil {
 		t.Skipf("no pseudo-terminal: %v", err)
 	}
-	s := &session{t: t, master: master, slave: slave, log: filepath.Join(dir, "fakessh.log"), done: make(chan error, 1)}
+	s := &session{t: t, master: master, path: path, log: filepath.Join(dir, "fakessh.log"),
+		done: make(chan error, 1), readDone: make(chan struct{})}
 	s.resize(24, 80)
+	s.before = s.termios()
 
+	// tty owns the slave descriptor from here on: closing the number by hand
+	// as well would let its finalizer close it again later, by which time a
+	// parallel test may have that number for its own pty, and hang up its
+	// capsula.
 	tty := os.NewFile(uintptr(slave), "pty-slave")
 	s.cmd = exec.Command(os.Args[0], "-config", conf, "-ssh", sshBin)
 	s.cmd.Stdin, s.cmd.Stdout, s.cmd.Stderr = tty, tty, tty
@@ -124,9 +132,19 @@ func startSession(t *testing.T, sshBin, config string) *session {
 	go s.read()
 	go func() { s.done <- s.cmd.Wait() }()
 	t.Cleanup(func() {
-		_ = s.cmd.Process.Kill()
-		unix.Close(master)
-		unix.Close(slave)
+		// The whole group: a stand-in ssh still running holds the slave open.
+		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
+		<-s.done
+		s.done <- nil
+		tty.Close()
+		// The master is closed only once the reader has stopped, for the same
+		// reason: a read on a closed number can be another test's pty.
+		select {
+		case <-s.readDone:
+			unix.Close(master)
+		case <-time.After(5 * time.Second):
+			t.Log("pty reader did not stop; leaving the master open")
+		}
 	})
 	return s
 }
@@ -134,9 +152,13 @@ func startSession(t *testing.T, sshBin, config string) *session {
 // read collects output, answering the terminal queries a real terminal
 // emulator would, so nothing waits for a reply that never comes.
 func (s *session) read() {
+	defer close(s.readDone)
 	buf := make([]byte, 4096)
 	for {
 		n, err := unix.Read(s.master, buf)
+		if n == 0 && err == nil {
+			return // macOS: no slave left open
+		}
 		if n > 0 {
 			chunk := buf[:n]
 			s.mu.Lock()
@@ -229,6 +251,7 @@ func (s *session) quit() {
 	s.send("q")
 	select {
 	case err := <-s.done:
+		s.done <- err
 		if err != nil {
 			s.t.Fatalf("capsula exited with %v%s; screen:\n%s", err, s.raceReports(), tail(s.screen()))
 		}
@@ -249,9 +272,17 @@ func (s *session) raceReports() string {
 	return b.String()
 }
 
+// termios reads the terminal's settings through a fresh descriptor: macOS
+// revokes every open descriptor on a terminal when its session leader,
+// capsula, exits, so the descriptor capsula was started with is no use afterwards.
 func (s *session) termios() unix.Termios {
 	s.t.Helper()
-	tio, err := unix.IoctlGetTermios(s.slave, getTermios)
+	fd, err := unix.Open(s.path, unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	tio, err := unix.IoctlGetTermios(fd, getTermios)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -284,7 +315,6 @@ func TestHandoffGivesSshTheTerminalAndTakesItBack(t *testing.T) {
 	skipShort(t)
 	t.Parallel()
 	s := startSession(t, writeFakeSSH(t), handoffConfig)
-	before := s.termios()
 	s.waitFor("prod-db", 1)
 
 	s.send("\r")
@@ -333,19 +363,20 @@ func TestHandoffGivesSshTheTerminalAndTakesItBack(t *testing.T) {
 	}
 
 	s.quit()
-	if after := s.termios(); after != before {
-		t.Errorf("terminal settings changed:\nbefore %+v\nafter  %+v", before, after)
+	if after := s.termios(); after != s.before {
+		t.Errorf("terminal settings changed:\nbefore %+v\nafter  %+v", s.before, after)
 	}
 }
 
 // Ctrl-C before ssh has put the terminal in raw mode (connecting, a password
-// prompt) signals the whole foreground process group. Bubble Tea ignores
-// signals while another process has the terminal, so only ssh should die.
+// prompt) signals the whole foreground process group, capsula included, and
+// only ssh should die. Bubble Tea's own handler loses this race when its
+// goroutine runs after ssh has exited (see handleSignals); under load it did
+// about one run in three.
 func TestCtrlCDuringSshKillsOnlySsh(t *testing.T) {
 	skipShort(t)
 	t.Parallel()
 	s := startSession(t, writeFakeSSH(t), handoffConfig)
-	before := s.termios()
 	s.waitFor("prod-db", 1)
 
 	s.send("\r")
@@ -362,8 +393,32 @@ func TestCtrlCDuringSshKillsOnlySsh(t *testing.T) {
 	s.waitFor("ssh prod-db exited: exit status 3", 1)
 
 	s.quit()
-	if after := s.termios(); after != before {
-		t.Errorf("terminal settings changed:\nbefore %+v\nafter  %+v", before, after)
+	if after := s.termios(); after != s.before {
+		t.Errorf("terminal settings changed:\nbefore %+v\nafter  %+v", s.before, after)
+	}
+}
+
+// Capsula handles signals itself (handleSignals); SIGTERM must still quit,
+// cleanly, with the terminal given back.
+func TestSigtermQuits(t *testing.T) {
+	skipShort(t)
+	t.Parallel()
+	s := startSession(t, writeFakeSSH(t), handoffConfig)
+	s.waitFor("prod-db", 1)
+	if err := s.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-s.done:
+		s.done <- err
+		if err != nil {
+			t.Fatalf("capsula exited with %v; screen:\n%s", err, tail(s.screen()))
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatalf("capsula ignored SIGTERM; screen:\n%s", tail(s.screen()))
+	}
+	if after := s.termios(); after != s.before {
+		t.Errorf("terminal settings changed:\nbefore %+v\nafter  %+v", s.before, after)
 	}
 }
 
