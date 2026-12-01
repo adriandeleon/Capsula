@@ -1,0 +1,105 @@
+# Spike step 4 (docs/java-rewrite-evaluation.md): build the Java spike as a
+# native executable on each release target, check that it works, measure it,
+# and package a .deb on Linux. Throwaway: delete with spike/.
+name: Spike native
+
+on:
+  pull_request:
+    paths:
+      - "spike/**"
+      - ".github/workflows/spike-native.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: native (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Native Image cannot cross-compile: one runner per target.
+          - { os: ubuntu-24.04,     target: linux-amd64,  arch: amd64 }
+          - { os: ubuntu-24.04-arm, target: linux-arm64,  arch: arm64 }
+          - { os: macos-15,         target: darwin-arm64 }
+          - { os: macos-15-intel,   target: darwin-amd64 }
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "25"
+          distribution: graalvm
+          cache: maven
+
+      - name: JVM tests
+        working-directory: spike/java
+        run: mvn -B -q test
+
+      - name: Native build
+        working-directory: spike/java
+        run: |
+          start=$(date +%s)
+          mvn -B -q -Pnative -DskipTests package
+          echo "BUILD_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Smoke test (no terminal)
+        working-directory: spike/java
+        run: |
+          ./target/capsula --version
+          ./target/capsula --config ../../internal/sshconf/testdata/messy.conf list > native.txt
+          java -cp "target/classes:$(mvn -B -q dependency:build-classpath -Dmdep.outputFile=/dev/stdout)" \
+            io.github.adriandeleon.capsula.ui.Main --config ../../internal/sshconf/testdata/messy.conf list > jvm.txt
+          diff -u jvm.txt native.txt
+          cat native.txt
+
+      # The TUI and the ssh handoff in a pseudo-terminal, against the native
+      # binary. real-ctrlc is left out: whether 10.255.255.1 blackholes or is
+      # refused depends on the runner's network.
+      - name: ssh handoff in a pty
+        env:
+          CAPSULA_BIN: ${{ github.workspace }}/spike/java/target/capsula
+          SCENARIOS: fake fake-ctrlc real-unreachable
+        run: spike/ptytest/run.sh
+
+      # Printed to the log as well as the summary: the log is what gh and
+      # the API can read back.
+      - name: Measure
+        run: |
+          {
+            echo "| target | size | native build | dynamic libraries | --version |"
+            echo "|---|---|---|---|---|"
+            spike/native/measure.sh spike/java/target/capsula "${{ matrix.target }}" "$BUILD_SECONDS"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          file spike/java/target/capsula
+
+      - name: Package .deb
+        if: runner.os == 'Linux'
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: 0.0.0~spike
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+          "$(go env GOPATH)/bin/nfpm" package --config spike/native/nfpm.yaml --packager deb --target .
+          deb=$(ls capsula-spike_*.deb)
+          dpkg-deb --info "$deb"
+          sudo dpkg -i "$deb"
+          capsula-spike --version
+          echo "deb: $deb, $(wc -c < "$deb") bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: capsula-spike-${{ matrix.target }}
+          path: |
+            spike/java/target/capsula
+            capsula-spike_*.deb
+          if-no-files-found: ignore
+          retention-days: 7
