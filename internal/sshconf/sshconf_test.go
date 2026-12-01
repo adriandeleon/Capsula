@@ -171,7 +171,7 @@ func TestFirstHostOnAMachineWithNoConfig(t *testing.T) {
 // TestEditingAppendsToTheRightFile checks that a host defined in an included
 // file is edited in that file, not flattened into the root config.
 func TestEditingAppendsToTheRightFile(t *testing.T) {
-	set, err := Load(filepath.Join("testdata", "root.conf"))
+	set, err := Load(homeWithRootConf(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestRejectsInjectedDirectives(t *testing.T) {
 }
 
 func TestIncludeResolution(t *testing.T) {
-	set, err := Load(filepath.Join("testdata", "root.conf"))
+	set, err := Load(homeWithRootConf(t))
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -734,7 +734,7 @@ func TestIncludeVariantsLoad(t *testing.T) {
 	}
 	for _, line := range lines {
 		t.Run(strings.TrimSpace(line), func(t *testing.T) {
-			dir := t.TempDir()
+			dir := fakeSSHDir(t) // relative Include paths resolve against ~/.ssh
 			for name, body := range map[string]string{"a.conf": "Host a\n", "b c.conf": "Host bc\n"} {
 				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 					t.Fatal(err)
@@ -1066,5 +1066,84 @@ func TestPreambleKeywordGoesAfterItsComments(t *testing.T) {
 		if got := string(set.Files[0].Bytes()); got != tc.want {
 			t.Errorf("got  %q\nwant %q", got, tc.want)
 		}
+	}
+}
+
+// fakeSSHDir points $HOME at a temporary directory for the duration of the
+// test and returns its .ssh directory, created 0700. Relative Include paths
+// resolve against ~/.ssh, so tests that use them must control it.
+func fakeSSHDir(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".ssh")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// homeWithRootConf lays out testdata/root.conf and testdata/conf.d as a real
+// ~/.ssh under a fake $HOME, and returns the path of the config.
+func homeWithRootConf(t *testing.T) string {
+	t.Helper()
+	dir := fakeSSHDir(t)
+	copyFile := func(from, to string) {
+		data, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyFile(filepath.Join("testdata", "root.conf"), filepath.Join(dir, "config"))
+	if err := os.Mkdir(filepath.Join(dir, "conf.d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(filepath.Join("testdata", "conf.d"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		copyFile(filepath.Join("testdata", "conf.d", e.Name()), filepath.Join(dir, "conf.d", e.Name()))
+	}
+	return filepath.Join(dir, "config")
+}
+
+// TestRelativeIncludeResolvesAgainstUserSSHDir pins OpenSSH's rule for a
+// config outside ~/.ssh, as given with -config (Capsula passes it to ssh as
+// -F). A relative Include is looked up in ~/.ssh, never next to the config:
+// ssh -G on OpenSSH 10.0 ignores a file beside it. Resolving beside it showed
+// and edited hosts that ssh never reads.
+func TestRelativeIncludeResolvesAgainstUserSSHDir(t *testing.T) {
+	sshDir := fakeSSHDir(t)
+	elsewhere := t.TempDir()
+	for _, f := range []struct{ dir, body string }{
+		{sshDir, "Host from-ssh-dir\n"},
+		{elsewhere, "Host beside-config\n"},
+	} {
+		if err := os.WriteFile(filepath.Join(f.dir, "extra.conf"), []byte(f.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(sshDir, "tilde.conf"), []byte("Host via-tilde\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(elsewhere, "config")
+	in := "Include extra.conf\nInclude ~/.ssh/tilde.conf\nHost main\n"
+	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var aliases []string
+	for _, b := range set.Hosts() {
+		aliases = append(aliases, b.Alias())
+	}
+	if got := strings.Join(aliases, ","); got != "main,from-ssh-dir,via-tilde" {
+		t.Errorf("hosts = %s, want main,from-ssh-dir,via-tilde", got)
 	}
 }

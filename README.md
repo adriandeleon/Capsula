@@ -52,6 +52,9 @@ capsula -ssh /usr/bin/ssh     # a specific ssh binary
 capsula -version
 ```
 
+As with `ssh -F`, a relative `Include` path in any config is looked up in
+`~/.ssh`, not next to the file that contains it.
+
 | key     | action                                             |
 | ------- | -------------------------------------------------- |
 | `a`     | add a host                                         |
