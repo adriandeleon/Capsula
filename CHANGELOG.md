@@ -8,6 +8,12 @@ All notable changes to Capsula are recorded here. The format follows
 
 ### Fixed
 
+- Pressing Ctrl-C while ssh is connecting (or at a password prompt) stops
+  only ssh. About one time in three under load, it quit Capsula as well:
+  Bubble Tea ignores signals while ssh runs, but checks that when it gets to
+  the signal, by which time ssh may have exited and Bubble Tea stopped
+  ignoring. Capsula now handles SIGINT and SIGTERM itself; SIGINT is ignored,
+  since while Capsula has the terminal Ctrl-C is a keypress, not a signal.
 - Editing the last host in a file that does not end with a newline no longer
   joins the new keyword onto the file's last line. Before, adding a keyword
   (for example, filling in an empty form field) could write

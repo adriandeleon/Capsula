@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -48,9 +50,45 @@ func main() {
 	p := tea.NewProgram(
 		ui.New(set, path, *sshBin, loadErr),
 		tea.WithAltScreen(),
+		tea.WithoutSignalHandler(),
 	)
-	if _, err := p.Run(); err != nil {
+	stop := handleSignals(p)
+	_, err := p.Run()
+	stop()
+	if err != nil {
 		fatal("%v", err)
+	}
+}
+
+// handleSignals replaces Bubble Tea's own handler, which races with the ssh
+// handoff: it ignores signals while ssh runs, but checks that flag when its
+// goroutine gets to the signal, not when the signal arrives. Ctrl-C while ssh
+// connects reaches ssh and capsula at once; ssh dies, Bubble Tea takes the
+// terminal back and clears the flag, and a late goroutine then quits capsula
+// as well.
+//
+// SIGINT is ignored outright. While capsula has the terminal it is in raw
+// mode, where Ctrl-C is a keypress, not a signal; so a SIGINT from the
+// terminal is one meant for ssh. SIGTERM still quits.
+func handleSignals(p *tea.Program) (stop func()) {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case s := <-sig:
+				if s == syscall.SIGTERM {
+					p.Quit()
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(sig)
+		close(done)
 	}
 }
 

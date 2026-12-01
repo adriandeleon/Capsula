@@ -123,12 +123,21 @@ form and empty modes.
 
 **The ssh handoff is only visible in a real terminal.** `tea.ExecProcess` has
 to give ssh a cooked terminal and its keystrokes, survive Ctrl-C while ssh
-connects, because Bubble Tea ignores signals during exec, and restore the
-terminal afterwards. `cmd/capsula/handoff_test.go` runs the test binary as
-capsula, through `TestMain`, in a pseudo-terminal, with a shell script as
-ssh. Under `-race` it skips the resize step, because Bubble Tea v1.3.10 races
-on `ttyOutput` between `checkResize` and `RestoreTerminal`. CI runs the
-package once more without `-race`. → `TestHandoffGivesSshTheTerminalAndTakesItBack`,
+connects, and restore the terminal afterwards. Bubble Tea's own signal handler
+cannot be trusted with the Ctrl-C: it checks "ignore signals during exec" when
+its goroutine gets round to the signal, after ssh may have died and the flag
+been cleared, so `main` uses `tea.WithoutSignalHandler()` and `handleSignals`.
+`cmd/capsula/handoff_test.go` runs the test binary as capsula, through
+`TestMain`, in a pseudo-terminal, with a shell script as ssh. Under `-race` it
+skips the resize step, because Bubble Tea v1.3.10 races on `ttyOutput` between
+`checkResize` and `RestoreTerminal`. CI runs the package once more without
+`-race`. The harness has its own traps, all of which showed up only under
+load: the slave fd is owned by its `*os.File` (closing the number by hand too
+lets the finalizer close a parallel test's pty later), the master is closed
+only after its reader stops, termios is read through a fresh open because
+macOS revokes descriptors when the session leader exits, and the baseline is
+taken before capsula starts. Stress it with busy CPUs (`yes >/dev/null` per
+core, `-count=25`) after touching it. → `TestHandoffGivesSshTheTerminalAndTakesItBack`,
 `TestCtrlCDuringSshKillsOnlySsh`
 
 ## Conventions
