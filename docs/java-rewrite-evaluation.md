@@ -1,6 +1,7 @@
 # Evaluation: rewriting Capsula in Java 25 + picocli + GraalVM Native Image
 
 Date: 2026-11-29 · Baseline: `master` at `050a8f3` (0.1.0)
+Updated: 2026-12-01, after the Go fixes the spike prompted (PRs #1–#7)
 
 ## TL;DR
 
@@ -17,17 +18,27 @@ Rough effort for full parity: **5–7 person-weeks** for one developer who knows
 both languages. Recommendation: make the decision with a **one-week spike**
 with explicit exit criteria (below), not as a rewrite plan.
 
+**Update, 2026-12-01.** Spike step 1 passed, and its differential test found
+eight bugs in the Go version. All eight are now fixed in Go, mostly by making
+Go lex lines the way OpenSSH does, and three follow-ups were fixed along the
+way. That took three days (2026-11-29 to 12-01), where this document first
+guessed 1–2 weeks. Go and the Java spike now agree on every generated case,
+so "a parser you own" is no longer a reason to rewrite. What remains is
+whether Java is the language you want to work in, and the three risks steps
+2–4 exist to test (UI, ssh handoff, native release), none of which has been
+tried yet.
+
 ## What exists today
 
 | package | non-test LOC | what it does | external deps |
 |---|---:|---|---|
 | `cmd/capsula` | 60 | 3 flags, load, start UI | `flag` |
-| `internal/sshconf` | ~1,160 | parse, byte-splice edit, atomic save, Include | `kevinburke/ssh_config` |
+| `internal/sshconf` | ~1,620 | lex, byte-splice edit, atomic save, Include | `kevinburke/ssh_config` (block structure only, since #2/#3) |
 | `internal/effective` | 124 | `ssh -G` subprocess + parse | — |
 | `internal/keys` | 173 | IdentityFile stat, permission audit/fix | — |
 | `internal/probe` | 143 | bounded-concurrency TCP dial | — |
 | `internal/ui` | ~1,100 | Bubble Tea model, list, form, confirm, exec ssh | bubbletea, bubbles/list, huh, lipgloss |
-| **total** | **~2,760** | + ~1,880 LOC of tests | |
+| **total** | **~3,220** | + ~2,470 LOC of tests | |
 
 Release: goreleaser builds a static binary (`CGO_ENABLED=0`) for
 linux/darwin × amd64/arm64 **from a single runner**, plus .deb, .rpm and a
@@ -162,7 +173,9 @@ standalone binary**. If Native Image's future worries you, the fallback is
 
 - Java as the implementation language, if that's where you or your
   contributors are more productive. This is the main real reason.
-- A parser you own, without the kevinburke workarounds.
+- A parser you own, without the kevinburke workarounds. Much less than it
+  was: Go now lexes keyword and Include lines itself (`lex.go`,
+  `include.go`) and asks kevinburke only where blocks start and end.
 - picocli subcommands for scripting and CI use, though Go could add these
   too, with `cobra` or the standard library.
 - Records, sealed types and pattern matching fit the Elm architecture nicely.
@@ -172,7 +185,7 @@ standalone binary**. If Native Image's future worries you, the fallback is
 - Mature, cohesive TUI widgets (Charm) traded for a 0.x library.
 - Single-runner cross-compilation and fully static binaries.
 - Smaller binaries and fast builds.
-- 1,880 lines of tests that encode hard-won edge cases. These must be ported
+- ~2,470 lines of tests that encode hard-won edge cases. These must be ported
   faithfully, not rewritten from memory.
 - A toolchain whose vendor has refocused away from it.
 
@@ -196,35 +209,65 @@ Code is in [`spike/`](../spike/README.md). **Step 1 passes.**
     Lines are held as ISO-8859-1 byte strings instead.
   - Comparing re-encoded values made untouched malformed lines look changed.
     The comparison now uses decoded values.
+- Since then the spike has tracked the Go fixes that change behaviour (new
+  keyword position, preamble indent, Include base directory), so the
+  differential test keeps comparing like with like.
 
 ### Bugs the spike found in the current Go version
 
-These are independent of any rewrite. All of them reproduce on `master`.
+These were independent of any rewrite. **All eight are fixed on `master`**
+(unreleased; see `CHANGELOG.md`), each pinned by the test named below.
 
 | # | severity | bug | trigger |
 |---|---|---|---|
-| 1 | **critical** — **fixed** (unreleased; `TestUpdateLastBlockOfFileWithNoTrailingNewline`) | `Update` welds a new keyword onto an unterminated last line: `HostName a.example.com  User me`. ssh then rejects the **entire file**, so every host breaks. If that last line is a comment, the edit silently becomes part of the comment instead. | Edit the last block of a file with no trailing newline and add a keyword, e.g. filling in an empty form field. `TestAddHostAfterFileWithNoTrailingNewline` covers `AddHost` only. |
-| 2 | high — **fixed** (unreleased; `TestIncludeVariantsLoad`) | A config containing `Include foo.conf # note` **fails to load at all**. kevinburke splits the arguments on single spaces, and the resulting empty argument resolves to `~/.ssh` itself. | Any Include with a trailing comment, a trailing space, or two spaces between paths |
-| 3 | high — **fixed** (unreleased; `TestEditKeepsIncludeInsideABlock`) | Editing a host block that contains an `Include` duplicates the Include line. `Params()` reports it, `MergeParams` passes it through, and `render` writes the node and then appends the "unused" param. | Edit through the form. The copy lands after the block's trailing blank line, and every further edit adds another. |
-| 4 | medium — **fixed** (unreleased; `TestEditingAHashValueKeepsIt`) | `#` inside a value is read as a comment: `User deploy#tight` → `deploy` + comment `tight`, but ssh reads `deploy#tight`. Editing such a line writes the wrong value. Command keywords (`ProxyCommand … # x`) are also split, although ssh keeps the `# x`. | `#` without a space before it, or after a command keyword |
-| 5 | medium — **fixed** (unreleased; `TestRejectsValuesSshWouldReadDifferently`) | Values that would read back differently, such as `a #b`, are accepted and written. ssh then reads `a`. | Pasted value containing ` #` |
-| 6 | low — **fixed** (unreleased; `TestCRLFFilesAreEditable`) | Any CRLF line, or a final whitespace-only line without a newline, makes the file **read-only**: `checkAlignment` fails. This is safe, but the README says CRLF is handled. | Configs edited on Windows |
-| 7 | low — **fixed** (unreleased; `TestDecodeNeverResolvesIncludes`) | kevinburke resolves `Include` against the real `~/.ssh` while parsing, even for `-config` files and test fixtures. | Always |
-| 8 | test — **fixed** (unreleased) | `TestNoBannerWhenPermissionsAreFine` in `internal/ui` fails under umask `002`, because `t.TempDir()` comes out `0775`. | Developer machines with umask 002 |
+| 1 | **critical** — fixed in #1 (`TestUpdateLastBlockOfFileWithNoTrailingNewline`) | `Update` welds a new keyword onto an unterminated last line: `HostName a.example.com  User me`. ssh then rejects the **entire file**, so every host breaks. If that last line is a comment, the edit silently becomes part of the comment instead. | Edit the last block of a file with no trailing newline and add a keyword, e.g. filling in an empty form field. `TestAddHostAfterFileWithNoTrailingNewline` covers `AddHost` only. |
+| 2 | high — fixed in #2 (`TestIncludeVariantsLoad`) | A config containing `Include foo.conf # note` **fails to load at all**. kevinburke splits the arguments on single spaces, and the resulting empty argument resolves to `~/.ssh` itself. | Any Include with a trailing comment, a trailing space, or two spaces between paths |
+| 3 | high — fixed in #2 (`TestEditKeepsIncludeInsideABlock`) | Editing a host block that contains an `Include` duplicates the Include line. `Params()` reports it, `MergeParams` passes it through, and `render` writes the node and then appends the "unused" param. | Edit through the form. The copy lands after the block's trailing blank line, and every further edit adds another. |
+| 4 | medium — fixed in #3 (`TestEditingAHashValueKeepsIt`) | `#` inside a value is read as a comment: `User deploy#tight` → `deploy` + comment `tight`, but ssh reads `deploy#tight`. Editing such a line writes the wrong value. Command keywords (`ProxyCommand … # x`) are also split, although ssh keeps the `# x`. | `#` without a space before it, or after a command keyword |
+| 5 | medium — fixed in #3 (`TestRejectsValuesSshWouldReadDifferently`) | Values that would read back differently, such as `a #b`, are accepted and written. ssh then reads `a`. | Pasted value containing ` #` |
+| 6 | low — fixed in #4 (`TestCRLFFilesAreEditable`) | Any CRLF line, or a final whitespace-only line without a newline, makes the file **read-only**: `checkAlignment` fails. This is safe, but the README says CRLF is handled. | Configs edited on Windows |
+| 7 | low — fixed in #2 (`TestDecodeNeverResolvesIncludes`) | kevinburke resolves `Include` against the real `~/.ssh` while parsing, even for `-config` files and test fixtures. | Always |
+| 8 | test — fixed in #4 | `TestNoBannerWhenPermissionsAreFine` in `internal/ui` fails under umask `002`, because `t.TempDir()` comes out `0775`. | Developer machines with umask 002 |
 
-1, 2, 3, 6 and 7 come from working around `kevinburke/ssh_config`. Owning the
-lexer (as the Java spike does) removes them. The same move is available
-**in Go**, without a rewrite.
+1, 2, 3, 6 and 7 came from working around `kevinburke/ssh_config`. The fix
+was the move the Java spike makes, done **in Go**: about 330 lines (`lex.go`,
+`include.go`) that lex keyword and Include lines as OpenSSH does. kevinburke
+now only decides where blocks start and end, and is handed text it cannot
+miscount (Include lines masked, LF endings). With the spike's differential
+test as the oracle, the whole series took three days (PRs #1–#7,
+2026-11-29 to 12-01).
+
+After the fixes, Go and Java agree on **every** generated case: 300 ugly
+(seed 1), 1,000 clean (seed 11) and 2,000 ugly at a seed neither side had
+seen (99).
+
+### Found while fixing
+
+Three more differences from OpenSSH or from hand-written style. The Java spike
+had the same behaviour, so the differential test could not see them; both
+sides now follow the same rule.
+
+| fixed in | issue |
+|---|---|
+| #5 | A keyword added to a block landed after its trailing blank line, below any comment introducing the next `Host`. |
+| #6 | A keyword added to the preamble was indented like host blocks, even when existing defaults were flush left. |
+| #7 | A relative `Include` was resolved next to the including file. OpenSSH resolves it against `~/.ssh`, also for `-F` (checked with `ssh -G` on OpenSSH 10.0), so with `-config` elsewhere Capsula showed and edited hosts ssh never reads. |
 
 ### What this changes in the evaluation
 
 - The `sshconf` risk is **retired** for Java. The port is straightforward
   and arguably better.
-- It strengthens a point that cuts the other way: the most valuable change
-  here is "own the lexer and fix bugs 1–5", and that is a 1–2 week job in
-  **Go**. The rewrite decision should rest on the UI layer (step 2), the ssh
-  handoff (step 3) and the release pipeline (step 4). Those carry the real
-  Java risk and are not yet tested.
+- The most valuable change the spike pointed to, "own the lexer and fix the
+  bugs", is **done, in Go**, in three days. A rewrite no longer buys a better
+  parser; Go has the same lexing rules, pinned by tests and by the
+  differential test.
+- What is left to decide the rewrite is (a) whether Java is the language you
+  want to maintain Capsula in, and (b) the risks steps 2–4 test: the UI
+  layer, the ssh handoff and the native release pipeline. None of those has
+  been tried.
+- Recommendation: **unless Java is itself the goal, keep Go.** If it is, the
+  cheapest next evidence is step 2 (TamboUI), or the CLI-only alternative
+  below, which tests picocli and the Java toolchain without the TUI.
 - Not covered yet: Native Image (no GraalVM installed here), and Include
   globbing beyond `*` and `?` (Go's `[^…]` and Java's `[!…]` differ).
 
@@ -234,6 +277,7 @@ Build the riskiest slices first, on **Linux and macOS, as native binaries**:
 
 1. **Round-trip.** A Java lexer and splice writer that passes `TestRoundTrip`
    on every existing fixture, plus a differential run against the Go binary.
+   **Done, 2026-11-29; passes** (results above).
 2. **TUI skeleton.** TamboUI list with filtering, one form with validation, a
    resize at awkward widths, and a frame-width test with no TTY.
 3. **ssh handoff.** Press Enter, `ssh` takes over the terminal, exit, the UI
@@ -255,6 +299,10 @@ TamboUI, the estimate below grows.
 | UI runtime, list, form, confirm, detail, ssh handoff + tests | 2–3 wk |
 | CI matrix, native builds, packaging (brew/deb/rpm) | 3–5 days |
 | **total** | **~5–7 weeks** |
+
+The spike's ~850-line `sshconf` and 35 tests are a head start on the first
+row, and they mirror every Go fix so far. The rest of the estimate is
+unchanged, because steps 2–4 have not been tried.
 
 ## Cheaper alternatives worth considering
 
