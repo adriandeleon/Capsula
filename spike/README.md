@@ -15,12 +15,15 @@ spike/difftest   generator, comparator, runner, ssh -G referee
 ```sh
 cd spike/java && mvn -o test          # 35 tests: every Go sshconf test, ported, + 6 new
 spike/difftest/run.sh 300 1           # ugly inputs (CRLF, '#' in values, Include comments)
-MODE=clean spike/difftest/run.sh 1000 11   # excludes the known divergences
+MODE=clean spike/difftest/run.sh 1000 11   # avoids inputs that used to diverge
 spike/difftest/sshcheck.sh <out>/gen/*     # which output does ssh -G accept?
 ```
 
 `run.sh` prints a tally of difference categories and keeps every differing
-case (`config`, `script`, `go.json`, `java.json`) for inspection.
+case (`config`, `script`, `go.json`, `java.json`) for inspection. Since the Go
+fixes (PRs #1–#7), every case agrees in both modes, so any difference now is
+a regression on one side. Behaviour changes made in Go should be mirrored
+here to keep it that way.
 
 ## Design differences from the Go version
 
@@ -30,7 +33,8 @@ case (`config`, `script`, `go.json`, `java.json`) for inspection.
 - **Own lexer, following OpenSSH.** `#` starts a comment only at the start of
   a token and outside quotes; ProxyCommand, LocalCommand, RemoteCommand and
   KnownHostsCommand take the raw rest of the line. Both rules were checked
-  against `ssh -G` (OpenSSH 10.0).
+  against `ssh -G` (OpenSSH 10.0). Go now lexes lines the same way
+  (`internal/sshconf/lex.go`), but still uses kevinburke for block structure.
 - **Bytes, not chars.** Lines are held as ISO-8859-1 strings (one char per
   byte), so malformed UTF-8 round-trips exactly. The public API is Unicode,
   and "unchanged" is decided by comparing decoded forms, never by
