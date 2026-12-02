@@ -171,6 +171,42 @@ func TestMoveThroughTheTerminal(t *testing.T) {
 	s.quit()
 }
 
+// g edits the keywords above the first Host line. The fixture has only its
+// header comment there, so the new default goes under it, with a blank line
+// to keep it from reading as part of Host *; and ssh then uses it over the
+// host's own value, which is what the form warns about.
+func TestEditDefaultsThroughTheTerminal(t *testing.T) {
+	skipShort(t)
+	t.Parallel()
+	s := startSession(t, writeFakeSSH(t), editFixture)
+	s.waitFor("10.0.0.5", 1)
+
+	s.step("g", "Edit defaults in config")
+	s.send("ops")
+	s.step("\r", "┃ Port")
+	s.step("\r", "┃ IdentityFile")
+	s.step("\r", "┃ IdentitiesOnly")
+	s.send("yes")
+	s.step("\r", "┃ ServerAliveInterval")
+	s.step("\r", "press s to save")
+	s.step("s", "saved")
+
+	want := strings.Replace(editFixture, "alone\n", "alone\nUser ops\nIdentitiesOnly yes\n\n", 1)
+	if got := s.config(); got != want {
+		t.Errorf("written:\n%q\nwant:\n%q", got, want)
+	}
+	if ssh, err := exec.LookPath("ssh"); err == nil {
+		out, err := exec.Command(ssh, "-G", "-F", s.configPath(), "db").Output()
+		if err != nil {
+			t.Fatalf("ssh -G: %v", err)
+		}
+		if !strings.Contains(string(out), "\nuser ops\n") {
+			t.Errorf("ssh -G db should use the default over the host's own User:\n%s", out)
+		}
+	}
+	s.quit()
+}
+
 func TestQuitWithUnsavedChangesAsks(t *testing.T) {
 	skipShort(t)
 	t.Parallel()

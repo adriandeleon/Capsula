@@ -82,6 +82,9 @@ func (m Model) updateList(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.openForm(b)
 
+	case "g":
+		return m.editDefaults()
+
 	case "d":
 		b := m.selected()
 		if b == nil {
@@ -219,6 +222,23 @@ func (m Model) openForm(b *sshconf.Block) (tea.Model, tea.Cmd) {
 	m.mode = modeForm
 	m.status = ""
 	return m, m.form.form.Init()
+}
+
+// editDefaults opens the form on the keywords at the top of the root config,
+// before its first Host line. Only the root's: an included file's preamble
+// applies wherever its Include line sits, which may be inside a Host or
+// Match block, so "defaults" would be the wrong word for it.
+func (m Model) editDefaults() (tea.Model, tea.Cmd) {
+	f := m.set.EnsureFile(m.configPath)
+	if !f.Editable() {
+		return m.withStatus("this file could not be verified and is read-only", true), nil
+	}
+	for _, b := range m.set.Blocks() {
+		if b.File == f && b.Kind == sshconf.KindGlobal {
+			return m.openForm(b)
+		}
+	}
+	return m.withStatus("no defaults block in "+shortPath(f.Path), true), nil
 }
 
 // targetFile decides which physical file an edit belongs to: the one the block

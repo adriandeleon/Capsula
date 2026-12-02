@@ -14,8 +14,20 @@ All notable changes to Capsula are recorded here. The format follows
   header stay put, and every moved line keeps its bytes. Moving past a
   `Match` block, across files, or with an `Include` in either block is
   refused.
+- `g` edits the defaults at the top of the root config, before the first
+  `Host` line: `User`, `Port`, `IdentityFile`, `IdentitiesOnly` and
+  `ServerAliveInterval`. Other keywords there are kept. The form warns that
+  these win over the same keyword in every host, since ssh uses the first
+  value it finds. The first default added to a file that starts with a
+  `Host` line is followed by a blank line, so it does not read as part of
+  that host.
 
 ### Fixed
+
+- The screen shown when there are no hosts now has a status line. Deleting
+  the last host and pressing `q` asked "Discard unsaved changes and quit?"
+  where it could not be seen, so `q` seemed to do nothing, and neither did
+  the save status.
 
 - Saving no longer touches the configuration from a background goroutine. It
   wrote the file and cleared the unsaved mark there, while the screen was
@@ -93,6 +105,8 @@ All notable changes to Capsula are recorded here. The format follows
 - Editing, adding and deleting a host are tested the same way: real
   keypresses into the form, a save, and the file on disk compared byte for
   byte. Quitting with unsaved changes must ask, and declining must keep them.
+  Editing the defaults is tested the same way, and `ssh -G` must then use
+  them.
 
 ## [0.1.0] - 2026-08-13
 

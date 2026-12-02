@@ -61,6 +61,7 @@ As with `ssh -F`, a relative `Include` path in any config is looked up in
 | `e`     | edit the selected host                             |
 | `d`     | delete it (asks first)                             |
 | `K` `J` | move it up or down past its neighbour              |
+| `g`     | edit the defaults at the top of the config         |
 | `s`     | save to disk                                       |
 | `enter` | connect with `ssh`                                 |
 | `r`     | check reachability                                 |
@@ -80,6 +81,15 @@ directly above a `Host` line move with it, as its label; blank lines stay
 where they are. A host is never moved past a `Match` block, into another
 file, or when it contains an `Include`, because each of those changes what
 ssh reads in ways the list does not show.
+
+`g` edits the keywords at the top of the config, before its first `Host`
+line: `User`, `Port`, `IdentityFile`, `IdentitiesOnly` and
+`ServerAliveInterval`, keeping any others written there. Despite the usual
+name, these are not fallbacks. ssh takes the first value it finds, so a
+`User` set there wins over the `User` in every host below it, and the form
+says so. For a fallback, use a `Host *` block at the end of the file. Only the
+root config's defaults are offered: an included file's top lines apply
+wherever its `Include` sits, which may be inside a `Host` block.
 
 ## Design notes
 
@@ -233,7 +243,7 @@ awkward terminal sizes — be tested in-process without a TTY and without spawni
   permissions, but does not create keys).
 - Choosing which included file a new host goes into — new hosts go to the root
   config, existing ones are edited where they already live.
-- Editing the global defaults block and `Match` blocks.
+- Editing `Match` blocks, and the top-of-file defaults of an included file.
 
 The interactive path is only partly verified. Connecting and editing are
 tested with real keypresses in a pseudo-terminal (above), but nothing tests a

@@ -652,3 +652,113 @@ func TestSaveDropsCachedResolutions(t *testing.T) {
 func errMsgFor(alias string) resolvedMsg {
 	return resolvedMsg{alias: alias, err: errString("boom")}
 }
+
+// g edits the keywords above the first Host line. They win over every Host
+// block, not fall back behind them, and the form has to say so; it offers no
+// Host or HostName field, and keeps what it has no field for.
+func TestDefaultsFormEditsTheTopOfTheFile(t *testing.T) {
+	m, path := newCrudModel(t)
+	const top = "# everyone\nUser=root  # for now\nCompression yes\n\n"
+	if err := os.WriteFile(path, []byte(top+crudFixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set, err := sshconf.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = New(set, path, "ssh", nil)
+	u, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = press(t, u.(Model), "g")
+
+	if m.mode != modeForm {
+		t.Fatalf("g did not open a form; mode %v, status %q", m.mode, m.status)
+	}
+	view := plain(m.View())
+	for _, want := range []string{"Edit defaults in config", "win over the same keyword", "Host * at the end"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("form does not say %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "HostName") || strings.Contains(view, "ProxyJump") {
+		t.Errorf("defaults form offers a per-host field:\n%s", view)
+	}
+	if got := *m.form.values["User"]; got != "root" {
+		t.Errorf("User prefilled %q, want root", got)
+	}
+
+	*m.form.values["User"] = "me"
+	*m.form.values["ServerAliveInterval"] = "30"
+	if _, err := m.form.apply(m.set); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	// Only the changed line is re-rendered, as host edits do; its comment stays.
+	want := "# everyone\nUser me # for now\nCompression yes\nServerAliveInterval 30\n\n" + crudFixture
+	if got := string(m.set.Files[0].Bytes()); got != want {
+		t.Errorf("got\n%q\nwant\n%q", got, want)
+	}
+}
+
+// With no hosts at all, g still works, and what it leaves unsaved is visible:
+// the empty screen draws the status line and the quit prompt too.
+func TestDefaultsOnAnEmptyConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	set, err := sshconf.Load(path) // never created
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(set, path, "ssh", nil)
+	u, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	m = u.(Model)
+	if out := plain(m.View()); !strings.Contains(out, "g to edit the defaults") {
+		t.Errorf("empty state does not mention g:\n%s", out)
+	}
+
+	m = sendKey(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
+	m = typeText(t, m, "adrian") // User is the first field
+	for i := 0; i < 8 && m.mode == modeForm; i++ {
+		m = enter(t, m)
+	}
+	if m.mode != modeList {
+		t.Fatalf("form never completed; mode = %v", m.mode)
+	}
+	if out := plain(m.View()); !strings.Contains(out, "press s to save") {
+		t.Errorf("status hidden on the empty screen:\n%s", out)
+	}
+	m = press(t, m, "q")
+	if out := plain(m.View()); m.mode != modeConfirm || !strings.Contains(out, "Discard unsaved changes") {
+		t.Errorf("quit prompt not shown (mode %v):\n%s", m.mode, out)
+	}
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	m = u.(Model)
+
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	if sm, ok := cmd().(savedMsg); !ok || sm.err != nil {
+		t.Fatalf("save failed: %+v", sm)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "User adrian\n" {
+		t.Errorf("wrote %q", got)
+	}
+}
+
+func TestDefaultsFieldValidation(t *testing.T) {
+	for _, s := range []string{"", "yes", "No", " yes "} {
+		if err := validateYesNo(s); err != nil {
+			t.Errorf("validateYesNo(%q) = %v", s, err)
+		}
+	}
+	for _, s := range []string{"y", "true", "yes no"} {
+		if validateYesNo(s) == nil {
+			t.Errorf("validateYesNo(%q) accepted", s)
+		}
+	}
+	for _, s := range []string{"", "0", "30"} {
+		if err := validateSeconds(s); err != nil {
+			t.Errorf("validateSeconds(%q) = %v", s, err)
+		}
+	}
+	for _, s := range []string{"-1", "30s", "1.5"} {
+		if validateSeconds(s) == nil {
+			t.Errorf("validateSeconds(%q) accepted", s)
+		}
+	}
+}

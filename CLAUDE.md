@@ -175,6 +175,9 @@ uses `step(keys, want)`: send, then wait for `want` (the focused field's
 - **New keywords in the edit form** go in `managedKeys` (`internal/ui/form.go`).
   Everything not listed there is preserved untouched by `sshconf.MergeParams`;
   never rebuild a block from form fields alone. → `TestEditThroughFormKeepsUnmanagedKeywords`
+  The defaults form (`g`) has its own list, `defaultKeys`: keywords before the
+  first `Host` win over every host, so it never offers `HostName` or
+  `ProxyJump`. → `TestDefaultsFormEditsTheTopOfTheFile`
 - **Fixtures should be ugly.** `internal/sshconf/testdata` deliberately contains
   tab indentation, `=` separators, inline comments after a `Host` line, negated
   patterns, quoted values, CRLF and a missing trailing newline. Add to them when

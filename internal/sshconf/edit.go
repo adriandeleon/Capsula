@@ -292,6 +292,11 @@ func (b *Block) render(patterns []string, params []Param) string {
 	for _, l := range added {
 		emit(l)
 	}
+	if b.Kind == KindGlobal && !haveIndent && len(added) > 0 && at == len(body) && b.index+1 < len(b.File.spans) {
+		// The first defaults in a file, with a Host line straight after them.
+		// Without a blank line they read as the start of that host's block.
+		emit(eol)
+	}
 	for _, l := range body[at:] {
 		emit(l)
 	}
