@@ -24,7 +24,10 @@ const (
 	modeConfirm
 )
 
-type savedMsg struct{ err error }
+type savedMsg struct {
+	written sshconf.Snapshot // what reached disk, even when err is set
+	err     error
+}
 
 type connectedMsg struct {
 	alias string
@@ -109,6 +112,9 @@ func (m Model) updateList(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case "K", "J":
+		return m.moveSelected(km.String() == "J")
+
 	case "s":
 		if !m.set.Dirty() {
 			return m.withStatus("no changes to save", false), nil
@@ -173,6 +179,33 @@ func (m Model) passToList(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.resolveSelected())
 	}
 	return m, tea.Batch(cmds...)
+}
+
+// moveSelected swaps the highlighted host with its neighbour in the file.
+// Order decides which of two overlapping blocks wins, so this is an edit like
+// any other: it marks the file unsaved and is written only on s.
+func (m Model) moveSelected(down bool) (tea.Model, tea.Cmd) {
+	b := m.selected()
+	if b == nil {
+		return m, nil
+	}
+	if m.list.FilterState() != list.Unfiltered {
+		// Neighbours in a filtered list need not be neighbours in the file.
+		return m.withStatus("clear the filter (esc) to move hosts", true), nil
+	}
+	delta, dir := -1, "up"
+	if down {
+		delta, dir = 1, "down"
+	}
+	title := b.Title()
+	if err := b.Move(delta); err != nil {
+		return m.withStatus(err.Error(), true), nil
+	}
+	// The two hosts were adjacent in one file, so they trade places in the
+	// list too.
+	m.refreshItems(m.list.Index() + delta)
+	m.setStatus("moved "+title+" "+dir+" — press s to save", false)
+	return m, nil
 }
 
 // --- form mode --------------------------------------------------------------
@@ -275,9 +308,15 @@ func (m Model) updateConfirm(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // --- commands ---------------------------------------------------------------
 
+// save writes in the background. The bytes are copied out here, on the
+// Update goroutine, and the files are marked saved when savedMsg comes back,
+// so the command never touches the Set that View and Update are using.
 func (m Model) save() tea.Cmd {
-	set := m.set
-	return func() tea.Msg { return savedMsg{err: set.Save()} }
+	snap := m.set.Snapshot()
+	return func() tea.Msg {
+		written, err := snap.Write()
+		return savedMsg{written: written, err: err}
+	}
 }
 
 // startConnect hands the terminal to ssh.

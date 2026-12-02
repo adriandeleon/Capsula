@@ -60,6 +60,7 @@ As with `ssh -F`, a relative `Include` path in any config is looked up in
 | `a`     | add a host                                         |
 | `e`     | edit the selected host                             |
 | `d`     | delete it (asks first)                             |
+| `K` `J` | move it up or down past its neighbour              |
 | `s`     | save to disk                                       |
 | `enter` | connect with `ssh`                                 |
 | `r`     | check reachability                                 |
@@ -70,7 +71,15 @@ As with `ssh -F`, a relative `Include` path in any config is looked up in
 Edits are held in memory until you press `s`, so the file on disk is untouched
 until you say so. Connecting is refused while there are unsaved changes, since
 ssh reads the file from disk and would otherwise use settings that differ from
-what is on screen.
+what is on screen. For the same reason, the Effective pane says "saved file"
+while there are unsaved changes: it is what ssh says about the file on disk.
+
+Moving a host is how you choose which of two overlapping blocks wins, since
+ssh takes the first value it finds for each keyword. The comment lines
+directly above a `Host` line move with it, as its label; blank lines stay
+where they are. A host is never moved past a `Match` block, into another
+file, or when it contains an `Include`, because each of those changes what
+ssh reads in ways the list does not show.
 
 ## Design notes
 
@@ -225,7 +234,6 @@ awkward terminal sizes — be tested in-process without a TTY and without spawni
 - Choosing which included file a new host goes into — new hosts go to the root
   config, existing ones are edited where they already live.
 - Editing the global defaults block and `Match` blocks.
-- Reordering hosts, which matters because order changes meaning.
 
 The interactive path is only partly verified. Connecting and editing are
 tested with real keypresses in a pseudo-terminal (above), but nothing tests a

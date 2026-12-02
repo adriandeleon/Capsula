@@ -136,6 +136,41 @@ func TestAddThenDeleteThroughTheTerminal(t *testing.T) {
 	s.quit()
 }
 
+// K moves db above web. The two blocks trade places with their bytes intact;
+// the blank line between them stays between them, and the file still ends
+// without a newline.
+func TestMoveThroughTheTerminal(t *testing.T) {
+	skipShort(t)
+	t.Parallel()
+	s := startSession(t, writeFakeSSH(t), editFixture)
+	s.waitFor("10.0.0.5", 1)
+
+	s.step("j", "web.internal")
+	s.step("j", "10.0.0.5")
+	s.step("K", "moved db db.alias up")
+	s.step("s", "saved")
+
+	want := "# hand-written; Capsula must leave this alone\n" +
+		"Host *\n" +
+		"\tServerAliveInterval 30\n" +
+		"\n" +
+		"Host db db.alias\n" +
+		"    HostName 10.0.0.5\n" +
+		"    User\t\"postgres\"\n" +
+		"    # keep this\n" +
+		"    Port 5432\n" +
+		"    SetEnv FOO=bar\n" +
+		"\n" +
+		"Host web  # front end\n" +
+		"\tHostName=web.internal\n" +
+		"\tUser deploy\n" +
+		"\tControlMaster auto"
+	if got := s.config(); got != want {
+		t.Errorf("after moving db up:\n%q\nwant:\n%q", got, want)
+	}
+	s.quit()
+}
+
 func TestQuitWithUnsavedChangesAsks(t *testing.T) {
 	skipShort(t)
 	t.Parallel()
