@@ -188,14 +188,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case savedMsg:
+		m.set.MarkSaved(msg.written)
 		if msg.err != nil {
 			m.setStatus("save failed: "+msg.err.Error(), true)
 		} else {
 			m.setStatus("saved "+shortPath(m.configPath), false)
+			// ssh -G reads the file on disk, so every cached answer predates
+			// what was just written: an edit or a move can change any host.
+			m.resolved = map[string]effective.Config{}
+			m.failed = map[string]error{}
 			// A first save creates the file and possibly ~/.ssh, so there may
 			// now be permissions worth reporting that did not exist before.
 			m.warnings = keys.Audit(m.configPath)
 			m.relayout()
+			cmd := m.resolveSelected() // before m is a return operand: it sets m.pending
+			return m, cmd
 		}
 		return m, nil
 
@@ -361,7 +368,7 @@ func (m Model) footer() string {
 		return truncate(st.Render(m.status), m.width)
 	}
 
-	hint := "a add · e edit · d delete · s save · enter connect · r check · / filter · q quit"
+	hint := "a add · e edit · d delete · s save · enter connect · r check · / filter · q quit · J/K move"
 	if !m.showDetail() {
 		hint = "a add · e edit · d del · s save · ⏎ ssh · q quit"
 	}
@@ -413,7 +420,13 @@ func (m Model) detailView(width int) string {
 		sb.WriteString(truncate(line, width) + "\n")
 	}
 
-	sb.WriteString("\n" + keyStyle.Render("Effective") + hintStyle.Render("  (ssh -G)") + "\n")
+	source := "  (ssh -G)"
+	if b.File.Dirty() {
+		// ssh reads the file on disk; this answer does not include the
+		// unsaved changes.
+		source = "  (ssh -G, saved file)"
+	}
+	sb.WriteString("\n" + keyStyle.Render("Effective") + hintStyle.Render(source) + "\n")
 	sb.WriteString(m.effectiveView(b, width))
 
 	return sb.String()

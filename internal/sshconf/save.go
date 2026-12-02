@@ -17,21 +17,80 @@ const BackupSuffix = ".capsula.bak"
 // mid-save therefore leaves either the old file or the new one, never a
 // half-written config — which for ~/.ssh/config could mean locking the user out
 // of every host they have.
+//
+// Save does the whole job on the caller's goroutine. An interface that saves
+// in the background uses Snapshot, Write and MarkSaved instead, so the Set is
+// only ever touched on one goroutine.
 func (s *Set) Save() error {
+	written, err := s.Snapshot().Write()
+	s.MarkSaved(written)
+	return err
+}
+
+// Snapshot is the contents of a set's unsaved files, copied out so they can be
+// written without touching the Set.
+type Snapshot struct {
+	files []fileSnapshot
+}
+
+type fileSnapshot struct {
+	f    *File // identity only; never dereferenced by Write
+	path string
+	data []byte
+}
+
+// Snapshot copies out every file with unsaved changes. Call it on the
+// goroutine that owns the Set.
+func (s *Set) Snapshot() Snapshot {
+	var sn Snapshot
 	for _, f := range s.Files {
-		if !f.dirty {
-			continue
-		}
-		if err := f.Save(); err != nil {
-			return err
+		if f.dirty {
+			sn.files = append(sn.files, fileSnapshot{f: f, path: f.Path, data: f.Bytes()})
 		}
 	}
-	return nil
+	return sn
+}
+
+// Empty reports whether there is nothing to write.
+func (sn Snapshot) Empty() bool { return len(sn.files) == 0 }
+
+// Write saves each file in the snapshot, in order, and returns the ones it
+// wrote, which on error is fewer than all of them. It reads nothing but the
+// snapshot, so it is safe on any goroutine.
+func (sn Snapshot) Write() (Snapshot, error) {
+	var done Snapshot
+	for _, fs := range sn.files {
+		if err := writeFile(fs.path, fs.data); err != nil {
+			return done, err
+		}
+		done.files = append(done.files, fs)
+	}
+	return done, nil
+}
+
+// MarkSaved clears the unsaved mark of each file in written whose contents are
+// still what was written. A file edited again while the save ran stays unsaved.
+func (s *Set) MarkSaved(written Snapshot) {
+	for _, fs := range written.files {
+		if string(fs.f.Bytes()) == string(fs.data) {
+			fs.f.dirty = false
+		}
+	}
 }
 
 // Save writes a single file, whether or not it is marked dirty.
 func (f *File) Save() error {
-	dir := filepath.Dir(f.Path)
+	if err := writeFile(f.Path, f.Bytes()); err != nil {
+		return err
+	}
+	f.dirty = false
+	return nil
+}
+
+// writeFile replaces path with data atomically, keeping the previous contents
+// at path+BackupSuffix.
+func writeFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
 	// ~/.ssh may not exist yet. ssh refuses to use a group- or world-readable
 	// directory, so create it the way ssh-keygen would.
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -39,13 +98,11 @@ func (f *File) Save() error {
 	}
 
 	mode := os.FileMode(0o600)
-	if st, err := os.Stat(f.Path); err == nil {
+	if st, err := os.Stat(path); err == nil {
 		// Keep whatever the user chose, minus any group/world write bits, which
 		// ssh would reject.
 		mode = st.Mode().Perm() &^ 0o022
 	}
-
-	data := f.Bytes()
 
 	tmp, err := os.CreateTemp(dir, ".capsula-*.tmp")
 	if err != nil {
@@ -70,14 +127,12 @@ func (f *File) Save() error {
 		return fmt.Errorf("close %s: %w", tmpName, err)
 	}
 
-	if err := backup(f.Path, mode); err != nil {
+	if err := backup(path, mode); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, f.Path); err != nil {
-		return fmt.Errorf("replace %s: %w", f.Path, err)
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("replace %s: %w", path, err)
 	}
-
-	f.dirty = false
 	return nil
 }
 

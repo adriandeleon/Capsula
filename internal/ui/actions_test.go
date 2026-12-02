@@ -582,3 +582,73 @@ func TestNoBannerWhenPermissionsAreFine(t *testing.T) {
 		t.Errorf("status = %q", m.status)
 	}
 }
+
+func TestMoveSwapsHostsAndFollowsTheSelection(t *testing.T) {
+	m, _ := newCrudModel(t)
+	orig := string(m.set.Files[0].Bytes())
+
+	m = press(t, m, "J")
+	if got := m.selected().Alias(); got != "bastion" {
+		t.Fatalf("selection should follow the moved host; on %q", got)
+	}
+	if hosts := m.set.Hosts(); hosts[0].Alias() != "app" || hosts[1].Alias() != "bastion" {
+		t.Fatalf("order after J: %s, %s", hosts[0].Alias(), hosts[1].Alias())
+	}
+	if !m.set.Dirty() || !strings.Contains(m.status, "moved bastion down") {
+		t.Errorf("dirty %v, status %q", m.set.Dirty(), m.status)
+	}
+	if !strings.Contains(plain(m.View()), "(ssh -G, saved file)") {
+		t.Error("with unsaved changes the effective pane should say it shows the saved file")
+	}
+
+	m = press(t, m, "J")
+	if !m.statusErr || !strings.Contains(m.status, "already last") {
+		t.Errorf("J on the last host: status %q", m.status)
+	}
+
+	m = press(t, m, "K")
+	if got := string(m.set.Files[0].Bytes()); got != orig {
+		t.Errorf("down and back up should give back the file:\n%q\nwant\n%q", got, orig)
+	}
+	if got := m.selected().Alias(); got != "bastion" {
+		t.Errorf("selection after K on %q", got)
+	}
+}
+
+func TestMoveIsRefusedWhileFiltered(t *testing.T) {
+	m, _ := newCrudModel(t)
+	m = press(t, m, "/")
+	m = typeText(t, m, "app")
+	m = enter(t, m)
+	m = press(t, m, "K")
+	if !strings.Contains(m.status, "clear the filter") || m.set.Dirty() {
+		t.Errorf("status %q, dirty %v", m.status, m.set.Dirty())
+	}
+}
+
+// ssh -G reads the file on disk, so a save makes every cached answer stale:
+// a move or an edit of one block can change what ssh says about another.
+func TestSaveDropsCachedResolutions(t *testing.T) {
+	m, _ := newCrudModel(t)
+	for _, a := range []string{"bastion", "app"} {
+		u, _ := m.Update(resolvedMsg{alias: a})
+		m = u.(Model)
+	}
+	u, _ := m.Update(errMsgFor("app"))
+	m = u.(Model)
+
+	m = press(t, m, "J")
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	u, cmd = m.Update(cmd())
+	m = u.(Model)
+	if len(m.resolved) != 0 || len(m.failed) != 0 {
+		t.Errorf("after saving: resolved %v, failed %v; want both empty", m.resolved, m.failed)
+	}
+	if cmd == nil || m.pending != "bastion" {
+		t.Errorf("the selected host should be asked about again (pending %q)", m.pending)
+	}
+}
+
+func errMsgFor(alias string) resolvedMsg {
+	return resolvedMsg{alias: alias, err: errString("boom")}
+}

@@ -61,6 +61,13 @@ exactly one raw line** — the line after the header for *k*=0, and so on.
 If you change how blocks are split or parsed, keep that invariant or the check
 will start failing files it should accept.
 
+Moving a block (`Block.Move`, `internal/sshconf/move.go`) is the one edit
+that is not a splice of one span: it rearranges whole lines (a host plus the
+first-column comments directly above it; blank lines stay in place) and then
+re-reads the file with `decode`, keeping the result only if it aligns and the
+headers come back in the new order. → `TestMoveUpAndBackIsExact`, which
+moves every host of every fixture up and back and expects the same bytes.
+
 ## Traps that have already bitten, with the tests that pin them
 
 **`ssh_config` cannot be used to write.** `Config.String()` collapses tab
@@ -154,6 +161,11 @@ uses `step(keys, want)`: send, then wait for `want` (the focused field's
   `(model, message)`.** That is what makes the interface testable without a TTY
   and keeps a slow subprocess off the render path. Never call `exec`, `os.Stat`
   or a network dial from `Update`.
+- **A `tea.Cmd` never touches the `Set`.** Commands run on their own
+  goroutines while `View` reads the model. Copy out what the command needs in
+  `Update` (`Set.Snapshot`) and apply the result when its message comes back
+  (`Set.MarkSaved`). `make race` catches this only when a read happens to
+  overlap, so do not rely on it.
 - **Report uncertainty as uncertainty.** A `ProxyJump` host is unanswerable, not
   down. A chmod that may have failed is re-audited, not assumed. A confident
   wrong answer about someone's production infrastructure costs more than a blank.
@@ -179,7 +191,9 @@ uses `step(keys, want)`: send, then wait for `want` (the focused field's
 - Values containing newlines are rejected — one would splice arbitrary
   directives into the file, and values get pasted from elsewhere.
 - `Match` blocks are shown but never rewritten.
-- Block order is never sorted; order is meaning.
+- Block order is never sorted; order is meaning. A host moves only when the
+  user presses `K`/`J`, one place at a time, never past a `Match`, across
+  files, or with an `Include` in either block.
 - Capsula never chmods on its own initiative; it warns and offers.
 
 ## Git

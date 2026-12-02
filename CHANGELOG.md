@@ -6,8 +6,26 @@ All notable changes to Capsula are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `K` and `J` move the selected host up or down past its neighbour, which is
+  how to choose which of two overlapping blocks wins. The comment lines
+  directly above a `Host` line move with it; blank lines and the file's own
+  header stay put, and every moved line keeps its bytes. Moving past a
+  `Match` block, across files, or with an `Include` in either block is
+  refused.
+
 ### Fixed
 
+- Saving no longer touches the configuration from a background goroutine. It
+  wrote the file and cleared the unsaved mark there, while the screen was
+  reading it, and an edit made while a save was running could be marked
+  saved and then lost on quit without a prompt. Saves now write a copy and
+  mark only what they wrote.
+- The Effective pane is refreshed after a save. It cached each host's
+  `ssh -G` answer and kept it after saving, so an edited host showed its old
+  settings until Capsula was restarted. While there are unsaved changes it
+  now says it shows the saved file.
 - Editing the last host of a file that does not end with a newline no longer
   adds one. Changing any value in that host used to change the file's last
   line too.
