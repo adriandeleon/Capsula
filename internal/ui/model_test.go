@@ -195,6 +195,7 @@ func TestFrameNeverExceedsTerminalWidth(t *testing.T) {
 
 		form := press(t, m, "e")
 		checkWidth(t, form, sz.w, sz.h, "form")
+		checkWidth(t, press(t, m, "g"), sz.w, sz.h, "defaults form")
 
 		// The empty state renders its own layout and has to fit too; its path
 		// can easily be longer than the terminal.

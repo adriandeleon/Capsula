@@ -1078,6 +1078,16 @@ func TestPreambleKeywordGoesAfterItsComments(t *testing.T) {
 		{"Port 22\n\nHost a\n  User a\n", "Port 22\nUser me\n\nHost a\n  User a\n"},
 		// Indented defaults keep their own style.
 		{"\tPort 22\nHost a\n  User a\n", "\tPort 22\n\tUser me\nHost a\n  User a\n"},
+		// No defaults yet: a blank line keeps them from reading as part of
+		// the first host.
+		{"Host a\n  User a\n", "User me\n\nHost a\n  User a\n"},
+		{"Host a\r\n  User a", "User me\r\n\r\nHost a\r\n  User a"},
+		{"", "User me\n"},
+		{"\nHost a\n", "User me\n\nHost a\n"},
+		{"# my config\nHost a\n", "# my config\nUser me\n\nHost a\n"},
+		// Defaults already written against the first Host: that is the
+		// file's style, and a new one joins them.
+		{"Port 22\nHost a\n", "Port 22\nUser me\nHost a\n"},
 	}
 	for _, tc := range cases {
 		path := filepath.Join(t.TempDir(), "config")
@@ -1102,6 +1112,25 @@ func TestPreambleKeywordGoesAfterItsComments(t *testing.T) {
 		}
 		if got := string(set.Files[0].Bytes()); got != tc.want {
 			t.Errorf("got  %q\nwant %q", got, tc.want)
+		}
+		// The file is still a sound basis for further edits, and loading
+		// what was written gives the same blocks.
+		if !set.Files[0].Editable() {
+			t.Errorf("%q: not editable after adding a default", tc.in)
+		}
+		if err := global.Update(nil, append(global.Params(), Param{Key: "Port", Value: "2200"})); err != nil {
+			t.Fatalf("%q: second edit: %v", tc.in, err)
+		}
+		if err := set.Save(); err != nil {
+			t.Fatal(err)
+		}
+		again, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !again.Files[0].Editable() || len(again.Hosts()) != len(set.Hosts()) {
+			t.Errorf("%q: reloaded file is editable %v with %d hosts, want %d",
+				tc.in, again.Files[0].Editable(), len(again.Hosts()), len(set.Hosts()))
 		}
 	}
 }

@@ -333,7 +333,10 @@ func (m Model) View() string {
 		return errStyle.Render("Could not read configuration: "+m.loadErr.Error()) + "\n"
 	}
 	if len(m.list.Items()) == 0 {
-		return m.withBanner(m.emptyView())
+		// The footer too: deleting the last host or editing the defaults
+		// leaves unsaved changes, and the quit prompt and save status are
+		// drawn there.
+		return m.withBanner(m.emptyView() + "\n" + m.footer())
 	}
 
 	var body string
@@ -368,7 +371,7 @@ func (m Model) footer() string {
 		return truncate(st.Render(m.status), m.width)
 	}
 
-	hint := "a add · e edit · d delete · s save · enter connect · r check · / filter · q quit · J/K move"
+	hint := "a add · e edit · d delete · s save · enter connect · r check · / filter · q quit · J/K move · g defaults"
 	if !m.showDetail() {
 		hint = "a add · e edit · d del · s save · ⏎ ssh · q quit"
 	}
@@ -387,7 +390,7 @@ func (m Model) emptyView() string {
 	const label = "No hosts found in "
 	sb.WriteString(label + elideLeft(shortPath(m.configPath), max(m.width-len(label), 12)) + "\n\n")
 	sb.WriteString(truncate(hintStyle.Render("The file is empty, missing, or contains only global defaults."), m.width) + "\n\n")
-	sb.WriteString(truncate(hintStyle.Render("Press a to add a host, q to quit."), m.width) + "\n")
+	sb.WriteString(truncate(hintStyle.Render("Press a to add a host, g to edit the defaults, q to quit."), m.width) + "\n")
 	return sb.String()
 }
 
