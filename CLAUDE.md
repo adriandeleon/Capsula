@@ -194,6 +194,9 @@ uses `step(keys, want)`: send, then wait for `want` (the focused field's
 - Values containing newlines are rejected — one would splice arbitrary
   directives into the file, and values get pasted from elsewhere.
 - `Match` blocks are shown but never rewritten.
+- A new host is offered only files ssh reads for every connection
+  (`Set.AddTargets`): the root and files included from the top of such a
+  file, never from inside a `Host` or `Match` block.
 - Block order is never sorted; order is meaning. A host moves only when the
   user presses `K`/`J`, one place at a time, never past a `Match`, across
   files, or with an `Include` in either block.

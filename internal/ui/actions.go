@@ -218,7 +218,11 @@ func (m Model) openForm(b *sshconf.Block) (tea.Model, tea.Cmd) {
 	if file == nil {
 		return m.withStatus("no writable config file", true), nil
 	}
-	m.form = newHostForm(b, file, m.width, m.height)
+	var targets []*sshconf.File
+	if b == nil {
+		targets = m.set.AddTargets(file)
+	}
+	m.form = newHostForm(b, file, targets, m.width, m.height)
 	m.mode = modeForm
 	m.status = ""
 	return m, m.form.form.Init()
@@ -290,7 +294,11 @@ func (m Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// this host is now wrong.
 		delete(m.resolved, block.Alias())
 		delete(m.failed, block.Alias())
-		m.setStatus("updated "+block.Title()+" — press s to save", false)
+		if hf.block == nil && len(hf.targets) > 1 {
+			m.setStatus("added "+block.Title()+" to "+targetLabel(hf.file.Path, block.File.Path)+" — press s to save", false)
+		} else {
+			m.setStatus("updated "+block.Title()+" — press s to save", false)
+		}
 		return m, nil
 	}
 

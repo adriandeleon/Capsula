@@ -92,15 +92,28 @@ type session struct {
 
 func startSession(t *testing.T, sshBin, config string) *session {
 	t.Helper()
+	return startSessionWith(t, sshBin, map[string]string{"config": config})
+}
+
+// startSessionWith writes files (by name, relative to the session's
+// directory, which is also $HOME) and runs capsula on the one named config.
+func startSessionWith(t *testing.T, sshBin string, files map[string]string) *session {
+	t.Helper()
 	dir := t.TempDir()
 	// Capsula warns, in a banner, about a group-writable directory.
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	conf := filepath.Join(dir, "config")
-	if err := os.WriteFile(conf, []byte(config), 0o600); err != nil {
-		t.Fatal(err)
+	for name, body := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
+	conf := filepath.Join(dir, "config")
 	master, slave, path, err := openPTY()
 	if err != nil {
 		t.Skipf("no pseudo-terminal: %v", err)

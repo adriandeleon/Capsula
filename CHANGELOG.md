@@ -21,6 +21,10 @@ All notable changes to Capsula are recorded here. The format follows
   value it finds. The first default added to a file that starts with a
   `Host` line is followed by a blank line, so it does not read as part of
   that host.
+- Adding a host asks which file it goes into when the config includes other
+  files from its top lines. The config itself is the default. Files
+  included from inside a `Host` or `Match` block are not offered, since ssh
+  reads them only for the hosts that block matches.
 
 ### Fixed
 
@@ -106,7 +110,7 @@ All notable changes to Capsula are recorded here. The format follows
   keypresses into the form, a save, and the file on disk compared byte for
   byte. Quitting with unsaved changes must ask, and declining must keep them.
   Editing the defaults is tested the same way, and `ssh -G` must then use
-  them.
+  them. So is adding a host to an included file.
 
 ## [0.1.0] - 2026-08-13
 
