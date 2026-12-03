@@ -68,6 +68,10 @@ func TestAddOpensAnEmptyForm(t *testing.T) {
 	if m.form.patterns != "" {
 		t.Errorf("add form prefilled with %q", m.form.patterns)
 	}
+	// One file, nothing to choose.
+	if len(m.form.targets) > 0 || strings.Contains(plain(m.View()), "Include line") {
+		t.Errorf("add form offers a file with nothing to choose from:\n%s", plain(m.View()))
+	}
 }
 
 func TestEditPrefillsFromTheBlock(t *testing.T) {
@@ -760,5 +764,79 @@ func TestDefaultsFieldValidation(t *testing.T) {
 		if validateSeconds(s) == nil {
 			t.Errorf("validateSeconds(%q) accepted", s)
 		}
+	}
+}
+
+// With a config that includes other files from its top lines, the add form
+// asks which file the host goes into. The root comes first and is the
+// default; a file included from inside a Host block is not offered.
+func TestAddChoosesAnIncludedFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "conf.d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(dir, "conf.d", "work.conf")
+	root := "Include " + work + "\nHost web\n  Include " + filepath.Join(dir, "only-web.conf") + "\n"
+	files := map[string]string{
+		filepath.Join(dir, "config"):        root,
+		work:                                "Host old\n  HostName old.example\n",
+		filepath.Join(dir, "only-web.conf"): "Host never\n",
+	}
+	for p, body := range files {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set, err := sshconf.Load(filepath.Join(dir, "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(set, filepath.Join(dir, "config"), "ssh", nil)
+	u, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = sendKey(t, u.(Model), tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+
+	view := plain(m.View())
+	for _, want := range []string{"File", "conf.d/work.conf", "read where its Include line is"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("add form lacks %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "only-web.conf") {
+		t.Errorf("a file included only for one host is offered:\n%s", view)
+	}
+	checkWidth(t, m, 100, 30, "add form with files")
+	// A label can be a long absolute path; it must not overflow a narrow
+	// terminal either.
+	narrow, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 15})
+	checkWidth(t, narrow.(Model), 40, 15, "add form with files, narrow")
+
+	m = sendKey(t, m, tea.KeyMsg{Type: tea.KeyDown})
+	m = enter(t, m)
+	m = typeText(t, m, "new")
+	m = enter(t, m)
+	m = typeText(t, m, "new.example")
+	for i := 0; i < 8 && m.mode == modeForm; i++ {
+		m = enter(t, m)
+	}
+	if m.mode != modeList {
+		t.Fatalf("form never completed; mode = %v", m.mode)
+	}
+	if !strings.Contains(m.status, "added new to conf.d/work.conf") {
+		t.Errorf("status %q does not say where the host went", m.status)
+	}
+
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	if sm, ok := cmd().(savedMsg); !ok || sm.err != nil {
+		t.Fatalf("save failed: %+v", sm)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "config")); string(got) != root {
+		t.Errorf("root config changed:\n%q", got)
+	}
+	want := files[work] + "\nHost new\n  HostName new.example\n"
+	if got, _ := os.ReadFile(work); string(got) != want {
+		t.Errorf("work.conf is\n%q\nwant\n%q", got, want)
 	}
 }

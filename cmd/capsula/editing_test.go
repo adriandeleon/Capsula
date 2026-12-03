@@ -207,6 +207,44 @@ func TestEditDefaultsThroughTheTerminal(t *testing.T) {
 	s.quit()
 }
 
+// With a config that includes another file from its top, the add form asks
+// which file the host goes into, and the host is written there and nowhere
+// else. $HOME is the session's directory, so "~/" is too.
+func TestAddToAnIncludedFileThroughTheTerminal(t *testing.T) {
+	skipShort(t)
+	t.Parallel()
+	const root = "Include ~/conf.d/work.conf\n\nHost web\n  HostName web.internal\n"
+	const work = "Host old\n\tHostName old.internal"
+	s := startSessionWith(t, writeFakeSSH(t), map[string]string{"config": root, "conf.d/work.conf": work})
+	s.waitFor("web.internal", 1)
+
+	s.step("a", "conf.d/work.conf")
+	s.step("j", "> conf.d/work.conf")
+	s.step("\r", "┃ Host")
+	s.send("new")
+	s.step("\r", "┃ HostName")
+	s.send("new.internal")
+	s.step("\r", "┃ User")
+	s.step("\r", "┃ Port")
+	s.step("\r", "┃ IdentityFile")
+	s.step("\r", "┃ ProxyJump")
+	s.step("\r", "added new to conf.d/work.conf")
+	s.step("s", "saved")
+
+	if got := s.config(); got != root {
+		t.Errorf("root config changed:\n%q", got)
+	}
+	b, err := os.ReadFile(filepath.Join(s.dir, "conf.d", "work.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Tab indentation is the file's own style, and new lines follow it.
+	if want := work + "\n\nHost new\n\tHostName new.internal\n"; string(b) != want {
+		t.Errorf("work.conf:\n%q\nwant:\n%q", b, want)
+	}
+	s.quit()
+}
+
 func TestQuitWithUnsavedChangesAsks(t *testing.T) {
 	skipShort(t)
 	t.Parallel()

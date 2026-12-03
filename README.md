@@ -55,6 +55,14 @@ capsula -version
 As with `ssh -F`, a relative `Include` path in any config is looked up in
 `~/.ssh`, not next to the file that contains it.
 
+When the config includes other files from its top lines, before its first
+`Host`, adding a host asks which file it goes into; the config itself is
+the default. ssh reads an included file's hosts where its `Include` line is,
+so they come before the config's own. A file included from inside a `Host`
+or `Match` block is not offered: ssh reads it only for the hosts that block
+matches, so a host added there would be listed but ignored for every
+other. Existing hosts are always edited in the file they are in.
+
 | key     | action                                             |
 | ------- | -------------------------------------------------- |
 | `a`     | add a host                                         |
@@ -241,8 +249,9 @@ awkward terminal sizes — be tested in-process without a TTY and without spawni
 
 - `ssh-copy-id` and key generation (`internal/keys` inspects and repairs
   permissions, but does not create keys).
-- Choosing which included file a new host goes into — new hosts go to the root
-  config, existing ones are edited where they already live.
+- Creating a new file to add a host to, such as a new file in a `conf.d/`
+  that the config includes with a wildcard. Only files that already exist
+  are offered.
 - Editing `Match` blocks, and the top-of-file defaults of an included file.
 
 The interactive path is only partly verified. Connecting and editing are

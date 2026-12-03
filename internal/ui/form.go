@@ -33,15 +33,25 @@ type hostForm struct {
 	file  *sshconf.File  // target file when adding
 	keys  []string       // managedKeys, or defaultKeys for the defaults block
 
+	// targets are the files a new host can go into, and target the path
+	// chosen; see sshconf.Set.AddTargets. Empty when editing.
+	targets []*sshconf.File
+	target  string
+
 	patterns string
 	values   map[string]*string
 }
 
-func newHostForm(b *sshconf.Block, f *sshconf.File, width, height int) *hostForm {
+// newHostForm edits b, or adds a host when b is nil. A new host goes into f,
+// or into one of targets when there is more than one to choose from.
+func newHostForm(b *sshconf.Block, f *sshconf.File, targets []*sshconf.File, width, height int) *hostForm {
 	if b != nil && b.Kind == sshconf.KindGlobal {
 		return newDefaultsForm(b, width, height)
 	}
 	hf := &hostForm{block: b, file: f, keys: managedKeys, values: map[string]*string{}}
+	if b == nil && len(targets) > 1 {
+		hf.targets, hf.target = targets, f.Path
+	}
 	for _, k := range managedKeys {
 		v := ""
 		if b != nil {
@@ -58,7 +68,19 @@ func newHostForm(b *sshconf.Block, f *sshconf.File, width, height int) *hostForm
 		title = "Edit " + b.Title()
 	}
 
-	fields := []huh.Field{
+	var fields []huh.Field
+	if len(hf.targets) > 1 {
+		opts := make([]huh.Option[string], 0, len(hf.targets))
+		for _, t := range hf.targets {
+			opts = append(opts, huh.NewOption(targetLabel(f.Path, t.Path), t.Path))
+		}
+		fields = append(fields, huh.NewSelect[string]().
+			Title("File").
+			Description("An included file's hosts are read where its Include line is").
+			Options(opts...).
+			Value(&hf.target))
+	}
+	fields = append(fields,
 		huh.NewInput().
 			Title("Host").
 			Description("One or more patterns, space separated").
@@ -73,7 +95,7 @@ func newHostForm(b *sshconf.Block, f *sshconf.File, width, height int) *hostForm
 		huh.NewInput().Title("IdentityFile").Value(hf.values["IdentityFile"]),
 		huh.NewInput().Title("ProxyJump").Description("Bastion to connect through").
 			Value(hf.values["ProxyJump"]).Validate(noSpaces("ProxyJump")),
-	}
+	)
 
 	hf.form = huh.NewForm(huh.NewGroup(fields...).Title(title)).
 		WithShowHelp(true).
@@ -145,13 +167,36 @@ func (hf *hostForm) apply(set *sshconf.Set) (*sshconf.Block, error) {
 
 	if hf.block == nil {
 		params := sshconf.MergeParams(nil, edited, hf.keys)
-		return set.AddHost(hf.file, patterns, params)
+		return set.AddHost(hf.targetFile(), patterns, params)
 	}
 	params := sshconf.MergeParams(hf.block.Params(), edited, hf.keys)
 	if err := hf.block.Update(patterns, params); err != nil {
 		return nil, err
 	}
 	return hf.block, nil
+}
+
+// targetFile is the file a new host goes into: the one chosen, if there was
+// a choice.
+func (hf *hostForm) targetFile() *sshconf.File {
+	for _, t := range hf.targets {
+		if t.Path == hf.target {
+			return t
+		}
+	}
+	return hf.file
+}
+
+// targetLabel names the root config in full, and an included file by its
+// path from the root's directory when it is under it ("conf.d/work.conf").
+func targetLabel(root, path string) string {
+	if path == root {
+		return shortPath(root)
+	}
+	if rel, err := filepath.Rel(filepath.Dir(root), path); err == nil && !strings.HasPrefix(rel, "..") {
+		return rel
+	}
+	return shortPath(path)
 }
 
 func validatePatternField(s string) error {
