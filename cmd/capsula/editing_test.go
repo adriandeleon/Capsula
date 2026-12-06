@@ -44,12 +44,24 @@ func (s *session) config() string {
 // step presses keys and waits for want to be drawn once more than it had
 // been. huh moves between fields by command, not inside Update, so a key sent
 // before the move has been drawn can land in the field being left.
+//
+// want must be something drawn only once the keys have taken effect, not
+// merely something on screen. The renderer redraws whole lines, and a list
+// row shares its line with the detail pane: when an ssh -G answer arrives
+// late, every row beside it is printed again. Waiting for a row's text then
+// returns before the key was handled, and the next key arrives with it,
+// which Bubble Tea reads as one key ("jK") that matches nothing. Use the
+// selected row (selected), a status line, or a form's focused field.
 func (s *session) step(keys, want string) {
 	s.t.Helper()
 	n := strings.Count(compact(s.screen()), compact(want))
 	s.send(keys)
 	s.waitFor(want, n+1)
 }
+
+// selected is how a list row reads once it is selected: its description with
+// the selection bar in front, which no other row or pane draws.
+func selected(desc string) string { return "│ " + desc }
 
 func TestEditThroughTheTerminal(t *testing.T) {
 	skipShort(t)
@@ -59,8 +71,8 @@ func TestEditThroughTheTerminal(t *testing.T) {
 
 	// One key per step: Bubble Tea v1 reads "jje" sent together as a single
 	// key, which matches no binding.
-	s.step("j", "web.internal")
-	s.step("j", "10.0.0.5")
+	s.step("j", selected("web.internal"))
+	s.step("j", selected("10.0.0.5"))
 	s.step("e", "Edit db")
 	s.step("\r", "┃ HostName")
 	s.step("\r", "┃ User")
@@ -69,7 +81,7 @@ func TestEditThroughTheTerminal(t *testing.T) {
 	s.step("\r", "┃ IdentityFile")
 	s.step("\r", "┃ ProxyJump")
 	s.step("\r", "press s to save")
-	s.step("s", "saved")
+	s.step("s", "saved ~/config")
 
 	// Exactly one line changes; the tab separator goes with it, since the
 	// line is re-rendered. Everything else, the missing final newline
@@ -105,7 +117,7 @@ func TestAddThenDeleteThroughTheTerminal(t *testing.T) {
 	s.step("\r", "┃ ProxyJump")
 	s.send("web")
 	s.step("\r", "press s to save")
-	s.step("s", "saved")
+	s.step("s", "saved ~/config")
 
 	// The old last line gains the newline it lacked; nothing else before
 	// the new block changes. What the block says is ssh's to judge.
@@ -127,7 +139,7 @@ func TestAddThenDeleteThroughTheTerminal(t *testing.T) {
 
 	s.step("d", "Delete staging")
 	s.step("y", "deleted staging")
-	s.step("s", "saved")
+	s.step("s", "saved ~/config")
 	// Back to the original, but for that newline: the add asked for it, and
 	// ssh reads the file the same either way.
 	if got := s.config(); got != editFixture+"\n" {
@@ -145,10 +157,10 @@ func TestMoveThroughTheTerminal(t *testing.T) {
 	s := startSession(t, writeFakeSSH(t), editFixture)
 	s.waitFor("10.0.0.5", 1)
 
-	s.step("j", "web.internal")
-	s.step("j", "10.0.0.5")
+	s.step("j", selected("web.internal"))
+	s.step("j", selected("10.0.0.5"))
 	s.step("K", "moved db db.alias up")
-	s.step("s", "saved")
+	s.step("s", "saved ~/config")
 
 	want := "# hand-written; Capsula must leave this alone\n" +
 		"Host *\n" +
@@ -189,7 +201,7 @@ func TestEditDefaultsThroughTheTerminal(t *testing.T) {
 	s.send("yes")
 	s.step("\r", "┃ ServerAliveInterval")
 	s.step("\r", "press s to save")
-	s.step("s", "saved")
+	s.step("s", "saved ~/config")
 
 	want := strings.Replace(editFixture, "alone\n", "alone\nUser ops\nIdentitiesOnly yes\n\n", 1)
 	if got := s.config(); got != want {
@@ -218,7 +230,7 @@ func TestAddToAnIncludedFileThroughTheTerminal(t *testing.T) {
 	s := startSessionWith(t, writeFakeSSH(t), map[string]string{"config": root, "conf.d/work.conf": work})
 	s.waitFor("web.internal", 1)
 
-	s.step("a", "conf.d/work.conf")
+	s.step("a", "┃ File")
 	s.step("j", "> conf.d/work.conf")
 	s.step("\r", "┃ Host")
 	s.send("new")
@@ -229,7 +241,7 @@ func TestAddToAnIncludedFileThroughTheTerminal(t *testing.T) {
 	s.step("\r", "┃ IdentityFile")
 	s.step("\r", "┃ ProxyJump")
 	s.step("\r", "added new to conf.d/work.conf")
-	s.step("s", "saved")
+	s.step("s", "saved ~/config")
 
 	if got := s.config(); got != root {
 		t.Errorf("root config changed:\n%q", got)
@@ -251,7 +263,7 @@ func TestQuitWithUnsavedChangesAsks(t *testing.T) {
 	s := startSession(t, writeFakeSSH(t), editFixture)
 	s.waitFor("10.0.0.5", 1)
 
-	s.step("j", "web.internal")
+	s.step("j", selected("web.internal"))
 	s.step("d", "Delete web")
 	s.step("y", "deleted web")
 
