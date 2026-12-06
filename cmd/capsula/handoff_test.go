@@ -347,8 +347,13 @@ func TestHandoffGivesSshTheTerminalAndTakesItBack(t *testing.T) {
 	s.waitLog("read: hello there") // keystrokes reach ssh, not Bubble Tea
 	resized := !raceEnabled
 	if resized {
+		// The resize is checked once ssh has exited, not awaited here. The
+		// stand-in's trap runs when the shell gets to it, and once in about
+		// 1300 runs under load it never did while the test waited, perhaps
+		// because the signal landed just as dash was entering read. Sending
+		// the next line first lets that read return; the log must still
+		// show the new size before ssh exits.
 		s.resize(30, 100)
-		s.waitLog("winch: 30 100")
 	} else {
 		// Bubble Tea v1.3.10 reads Program.ttyOutput from its SIGWINCH
 		// goroutine (checkResize) while RestoreTerminal rewrites it
@@ -360,6 +365,9 @@ func TestHandoffGivesSshTheTerminalAndTakesItBack(t *testing.T) {
 	}
 	s.send("second\r")
 	s.waitFor("ssh prod-db exited: exit status 3", 1)
+	if resized {
+		s.waitLog("winch: 30 100")
+	}
 
 	// The UI must be redrawn for the size it was resized to while ssh ran.
 	s.mu.Lock()

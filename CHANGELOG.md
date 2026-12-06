@@ -111,6 +111,14 @@ All notable changes to Capsula are recorded here. The format follows
   byte. Quitting with unsaved changes must ask, and declining must keep them.
   Editing the defaults is tested the same way, and `ssh -G` must then use
   them. So is adding a host to an included file.
+- Fixed a rare failure in the terminal tests (about one run in 300 under
+  load). A step could finish before Capsula had handled its key, because
+  a late `ssh -G` answer redrew the text it was waiting for. The next key
+  then arrived with it and was read as one key that does nothing. The
+  resize check during an ssh handoff also failed once in about 1300 runs,
+  with the stand-in ssh never logging the resize while the test waited. It
+  now checks the stand-in's log for the new size after ssh exits; the
+  cause was not confirmed.
 
 ## [0.1.0] - 2026-08-13
 

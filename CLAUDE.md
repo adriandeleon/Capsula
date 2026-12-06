@@ -152,7 +152,12 @@ reads several printable keys arriving together as one key (`"jje"` matches
 no binding), and huh moves between fields by command, so a key sent before
 the move is drawn lands in the field being left. `cmd/capsula/editing_test.go`
 uses `step(keys, want)`: send, then wait for `want` (the focused field's
-`┃ Title`, a status line) to be drawn once more than before.
+`┃ Title`, a status line) to be drawn once more than before. `want` must be
+drawn only once the key has taken effect: a list row shares its screen line
+with the detail pane, and a late `ssh -G` answer reprints it with no key
+pressed, so waiting for a row's text after `j` returned early about once in
+300 runs under load and the next key merged with the `j`. Wait for
+`selected(desc)` instead.
 → `TestEditThroughTheTerminal`, `TestAddThenDeleteThroughTheTerminal`
 
 ## Conventions
